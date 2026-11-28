@@ -196,7 +196,7 @@ fun BibleChatDialog(
                                                 context = context,
                                                 file = pdfFile,
                                                 mimeType = "application/pdf",
-                                                subject = "Estudio Teológico - BibleVerse"
+                                                subject = pdfFile.nameWithoutExtension
                                             )
                                         } catch (e: Exception) {
                                             Toast.makeText(

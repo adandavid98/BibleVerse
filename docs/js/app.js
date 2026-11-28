@@ -3734,9 +3734,157 @@ document.addEventListener("DOMContentLoaded", () => {
     return html;
   }
 
+  const CHAT_TOPIC_TAG_COMPLETE_REGEX = /\s*\[TEMA:\s*([^\]\r\n]{2,60})\]\s*/gi;
+  const CHAT_TOPIC_TAG_PARTIAL_TAIL_REGEX = /\s*\[T(?:E(?:M(?:A(?::[^\]\r\n]*)?)?)?)?$/i;
+
+  const LOCAL_CHAT_TOPIC_RULES = [
+    ["Los últimos tiempos", ["escatologia", "ultimos tiempos", "apocalipsis", "milenio", "arrebatamiento", "anticristo", "segunda venida", "fin del mundo", "tribulacion", "juicio final", "discurso de los olivos", "dolores de parto", "profecias del fin"]],
+    ["La Gracia y la Justificación", ["gracia", "justificacion", "justificados", "soteriologia", "solo por fe", "sola gracia"]],
+    ["El Espíritu Santo", ["espiritu santo", "pneumatologia", "consolador", "dones espirituales", "fruto del espiritu", "pentecostes", "nuevo nacimiento"]],
+    ["La Santa Trinidad", ["trinidad", "trino", "tres personas", "padre hijo y espiritu"]],
+    ["Los Pactos Bíblicos", ["pacto", "pactos", "antiguo pacto", "nuevo pacto", "pacto abrahamico", "pacto mosaico", "pacto davidico"]],
+    ["Paz ante la Ansiedad", ["ansiedad", "angustia", "preocupacion", "miedo", "temor", "estres", "panico", "depresion"]],
+    ["El Perdón Bíblico", ["perdon", "perdonar", "rencor", "amargura", "reconciliacion"]],
+    ["Fe y Obras", ["fe y obras", "fe sin obras", "buenas obras", "santiago 2"]],
+    ["La Salvación en Cristo", ["salvacion", "redencion", "expiacion", "cruz de cristo", "sacrificio de cristo", "vida eterna"]],
+    ["La Oración y el Ayuno", ["oracion", "orar", "ayuno", "ayunar", "padre nuestro", "intercesion"]],
+    ["La Familia y el Matrimonio", ["matrimonio", "esposo", "esposa", "familia", "crianza", "hijos", "divorcio"]],
+    ["El Sufrimiento y las Pruebas", ["sufrimiento", "pruebas", "afliccion", "duelo", "dolor"]],
+    ["La Iglesia y el Bautismo", ["iglesia", "bautismo", "santa cena", "eclesiologia", "cuerpo de cristo"]],
+    ["El Tabernáculo y Hebreos", ["tabernaculo", "sacerdocio", "sumo sacerdote", "melquisedec", "arca del pacto"]],
+    ["La Voluntad de Dios", ["voluntad de dios", "proposito", "llamado", "vocacion", "discernimiento"]],
+    ["La Armadura de Dios", ["armadura de dios", "guerra espiritual", "batalla espiritual", "efesios 6"]],
+    ["El Pecado y el Arrepentimiento", ["pecado", "arrepentimiento", "arrepentirse", "santificacion", "tentacion", "santidad"]],
+    ["Los Atributos de Dios", ["nombres de dios", "atributos de dios", "soberania", "omnisciencia", "omnipotencia", "yahveh", "jehova"]],
+    ["El Amor de Dios", ["amor de dios", "1 corintios 13", "agape", "amor al projimo"]],
+    ["Mayordomía y Finanzas", ["diezmo", "ofrenda", "finanzas", "dinero", "mayordomia", "generosidad"]],
+    ["La Creación y el Origen", ["creacion", "genesis 1", "imagen de dios", "adan y eva"]],
+    ["La Resurrección de Cristo", ["resurreccion", "tumba vacia", "pascua"]],
+    ["La Persona de Jesucristo", ["cristologia", "deidad de cristo", "encarnacion", "mesias"]],
+    ["Adoración y Salmos", ["adoracion", "alabanza", "salmos", "culto"]],
+    ["Sabiduría y Proverbios", ["sabiduria", "proverbios", "prudencia"]],
+    ["La Autoridad de las Escrituras", ["inspiracion", "canon biblico", "hermeneutica", "inerrancia", "palabra de dios"]]
+  ];
+
+  function normalizeChatTopicText(raw) {
+    return (raw || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function extractChatAiTopicTag(text) {
+    const matches = [...(text || "").matchAll(CHAT_TOPIC_TAG_COMPLETE_REGEX)];
+    if (!matches.length) return null;
+    const raw = matches[matches.length - 1][1]
+      .replace(/[\r\n]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^[.:;\-—"'«»]+|[.:;\-—"'«»]+$/g, "");
+    if (raw.length < 3) return null;
+    if (raw.length <= 46) return raw;
+    const cut = raw.slice(0, 46);
+    const lastSpace = cut.lastIndexOf(" ");
+    return lastSpace > 12 ? cut.slice(0, lastSpace) : cut;
+  }
+
+  function stripChatTopicTagForDisplay(text) {
+    return (text || "")
+      .replace(CHAT_TOPIC_TAG_COMPLETE_REGEX, "\n")
+      .replace(CHAT_TOPIC_TAG_PARTIAL_TAIL_REGEX, "")
+      .trimEnd();
+  }
+
+  function matchLocalChatDictionaryTopic(text) {
+    const norm = normalizeChatTopicText(text);
+    if (!norm) return null;
+    let bestTopic = null;
+    let bestScore = 0;
+    for (const [topic, keywords] of LOCAL_CHAT_TOPIC_RULES) {
+      let score = 0;
+      for (const kw of keywords) {
+        if (norm.includes(kw)) {
+          score += kw.includes(" ") ? 3 : 2;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestTopic = topic;
+      }
+    }
+    return bestScore >= 2 ? bestTopic : null;
+  }
+
+  function extractCleanChatQueryTopic(firstQuestion) {
+    let q = (firstQuestion || "")
+      .replace(/[¿?¡!"'«»]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    const prefixes = [
+      /^(?:que|qué)\s+enseña\s+la\s+biblia\s+(?:sobre|acerca\s+de|de)\s+/i,
+      /^(?:que|qué)\s+dice\s+la\s+biblia\s+(?:sobre|acerca\s+de|de)\s+/i,
+      /^(?:cual|cuál)\s+es\s+el\s+significado\s+(?:de|del|de\s+la)\s+/i,
+      /^expl[ií]came\s+(?:la\s+doctrina\s+de\s+|sobre\s+|acerca\s+de\s+|el\s+significado\s+de\s+)?/i,
+      /^h[aá]blame\s+(?:sobre|acerca\s+de|de)\s+/i,
+      /^quiero\s+(?:entender|saber|aprender)\s+(?:sobre|acerca\s+de|de)?\s*/i,
+      /^(?:quien|quién)\s+(?:es|fue)\s+/i,
+      /^(?:como|cómo)\s+(?:enfrentar|superar|entender|aplicar)\s+/i,
+      /^(?:que|qué)\s+(?:es|son|significa|significan)\s+/i
+    ];
+    for (const p of prefixes) {
+      q = q.replace(p, "").trim();
+    }
+    q = q.replace(/\s+seg[uú]n\s+las?\s+(?:escrituras?|biblia)$/i, "").trim();
+    q = q.replace(/^[.,;:\-—]+|[.,;:\-—]+$/g, "").trim();
+    if (q.length < 3) return "Estudio Teológico";
+
+    const cap = q.charAt(0).toUpperCase() + q.slice(1);
+    if (cap.length <= 42) return cap;
+    const cut = cap.slice(0, 42);
+    const lastSpace = cut.lastIndexOf(" ");
+    return lastSpace > 12 ? cut.slice(0, lastSpace) : cut;
+  }
+
+  function resolveChatConversationTopic(messages) {
+    const valid = Array.isArray(messages) ? messages : [];
+    for (let i = valid.length - 1; i >= 0; i--) {
+      if (valid[i].inferredTopic && valid[i].inferredTopic.trim()) {
+        return valid[i].inferredTopic.trim();
+      }
+    }
+    const userText = valid.filter(m => m.isUser).map(m => m.text).join(" ");
+    const assistantText = valid.filter(m => !m.isUser).map(m => m.text).join(" ");
+    const dictTopic = matchLocalChatDictionaryTopic(`${userText} ${userText} ${userText} ${assistantText}`);
+    if (dictTopic) return dictTopic;
+
+    const firstQ = valid.find(m => m.isUser)?.text?.trim() || "";
+    if (firstQ) return extractCleanChatQueryTopic(firstQ);
+    return "Estudio Teológico";
+  }
+
+  function buildChatPdfFileName(topic) {
+    const safeTopic = (topic || "")
+      .replace(/(\d):(\d)/g, "$1.$2")
+      .replace(/[\\/:*?"<>|\r\n]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^[.\- ]+|[.\- ]+$/g, "")
+      .slice(0, 46)
+      .trim() || "Estudio Teológico";
+    return `BibleVerse - ${safeTopic}.pdf`;
+  }
+
   async function sendUserChatMessage(text) {
     const clean = (text || "").trim();
     if (!clean) return;
+    const prevHistory = state.chatMessages.slice();
+    const needsAiTopic = !prevHistory.some(m => m.inferredTopic && m.inferredTopic.trim()) &&
+      !matchLocalChatDictionaryTopic(prevHistory.filter(m => m.isUser).map(m => m.text).concat(clean).join(" "));
+
     state.chatMessages.push({ isUser: true, text: clean });
     aiInput.value = "";
     renderChatMessages();
@@ -3746,14 +3894,17 @@ document.addEventListener("DOMContentLoaded", () => {
     const msgIdx = state.chatMessages.length - 1;
 
     const reply = await askBibleChatAssistant(state.chatMessages.slice(0, -2), clean, partialText => {
-      state.chatMessages[msgIdx] = { isUser: false, text: partialText };
+      const visiblePartial = stripChatTopicTagForDisplay(partialText);
+      state.chatMessages[msgIdx] = { isUser: false, text: visiblePartial };
       const bodyEl = aiMessagesEl?.querySelector(`.chat-msg-bubble[data-msg-idx="${msgIdx}"] .chat-msg-body`);
       if (bodyEl) {
-        bodyEl.innerHTML = formatChatMarkdownWithCitations(partialText);
+        bodyEl.innerHTML = formatChatMarkdownWithCitations(visiblePartial);
         if (aiMessagesEl) aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
       }
-    });
-    state.chatMessages[msgIdx] = { isUser: false, text: reply };
+    }, needsAiTopic);
+    const inferredTopic = extractChatAiTopicTag(reply);
+    const visibleFinal = stripChatTopicTagForDisplay(reply);
+    state.chatMessages[msgIdx] = { isUser: false, text: visibleFinal, inferredTopic: inferredTopic || null };
     localStorage.setItem("bv_chat_history", JSON.stringify(state.chatMessages.slice(-24)));
     renderChatMessages();
   }
@@ -3948,10 +4099,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const COLOR_INDEX_BORDER = rgb(203, 213, 225);
 
     const userMsgs = validMsgs.filter(m => m.isUser);
-    const firstQuestion = sanitizeLine(userMsgs[0]?.text || "").replace(/\s+/g, " ");
-    const resolvedTitle = firstQuestion
-      ? (firstQuestion.length > 76 ? `${firstQuestion.slice(0, 73)}...` : firstQuestion)
-      : "Estudio y Consulta Teológica";
+    const resolvedTitle = resolveChatConversationTopic(validMsgs) || "Estudio Teológico";
 
     const exportDateStr = new Date().toLocaleString("es-ES", {
       day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
@@ -4177,18 +4325,17 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     try {
+      const resolvedTopic = resolveChatConversationTopic(validMsgs);
       const pdfBlob = buildStructuredChatPdfBlob(validMsgs);
-      const now = new Date();
-      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
-      const fileName = `BibleVerse_Estudio_Teologico_${stamp}.pdf`;
+      const fileName = buildChatPdfFileName(resolvedTopic);
       const pdfFile = new File([pdfBlob], fileName, { type: "application/pdf" });
 
       if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
         try {
           await navigator.share({
             files: [pdfFile],
-            title: "Estudio Teológico - BibleVerse",
-            text: "Estudio y consulta teológica exportada desde BibleVerse"
+            title: fileName.replace(/\.pdf$/i, ""),
+            text: `Estudio teológico: ${resolvedTopic} — BibleVerse`
           });
           return;
         } catch (err) {

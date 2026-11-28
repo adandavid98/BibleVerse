@@ -214,21 +214,16 @@ object ExportManager {
     fun exportChatToPdf(
         context: Context,
         messages: List<ChatMessage>,
-        title: String = "Estudio y Consulta Teológica"
+        title: String = "Estudio Teológico"
     ): File {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-        val pdfFile = File(exportDir, "chat_teologico_${timeStamp}.pdf")
 
         val validMessages = messages.filter { it.text.isNotBlank() && !it.text.trim().startsWith("⏳") }
         val userQuestionsCount = validMessages.count { it.isUser }
-        val firstQuestion = validMessages.firstOrNull { it.isUser }?.text?.trim().orEmpty()
-        val resolvedTitle = if (firstQuestion.isNotBlank()) {
-            val cleanQ = firstQuestion.replace(Regex("\\s+"), " ")
-            if (cleanQ.length > 74) "${cleanQ.take(71)}..." else cleanQ
-        } else {
-            title
-        }
+        val resolvedTitle = com.example.data.bible.GeminiBibleChatService.resolveConversationTopic(validMessages)
+            .ifBlank { title }
+        val pdfFileName = com.example.data.bible.GeminiBibleChatService.buildSafePdfFileName(resolvedTitle)
+        val pdfFile = File(exportDir, pdfFileName)
 
         val pdfDoc = PdfDocument()
         val pageWidth = 595

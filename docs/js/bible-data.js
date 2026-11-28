@@ -980,10 +980,14 @@ async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, 
   };
 }
 
-async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null) {
-  const systemPrompt =
+async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, requestTopicTag = false) {
+  let systemPrompt =
     "Eres un Asistente Bíblico y Teológico erudito integrado en la aplicación BibleVerse. " +
     "Responde siempre en español con rigor bíblico, claridad pastoral, respeto interdenominacional y citando pasajes exactos (ej: Juan 3:16, Romanos 8:28, Salmos 23:1, Efesios 2:8-9).";
+
+  if (requestTopicTag) {
+    systemPrompt += " Al final de tu respuesta, en una última línea aparte, escribe exactamente: [TEMA: título breve de 2 a 5 palabras sobre el tema central]";
+  }
 
   const contents = [];
   const recent = (chatHistory || []).slice(-6);

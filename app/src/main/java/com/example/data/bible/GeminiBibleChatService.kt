@@ -20,7 +20,8 @@ data class ChatMessage(
     val text: String,
     val isUser: Boolean,
     val timestamp: Long = System.currentTimeMillis(),
-    val suggestedVerseReference: String? = null
+    val suggestedVerseReference: String? = null,
+    val inferredTopic: String? = null
 )
 
 object GeminiBibleChatService {
@@ -70,9 +71,152 @@ Pautas esenciales:
 7. FORMATO LIMPIO: No uses formato markdown con asteriscos (*) ni almohadillas (#) para negritas o encabezados. Escribe el texto completamente limpio y legible, usando párrafos naturales y numeración directa (1., 2., etc.).
 """
 
+    private const val TOPIC_TAG_INSTRUCTION =
+        "\n8. Al final de tu respuesta, en una última línea aparte, escribe exactamente: [TEMA: título breve de 2 a 5 palabras sobre el tema central]"
+
+    private val TOPIC_TAG_COMPLETE_REGEX = Regex("""(?im)\s*\[TEMA:\s*([^\]\r\n]{2,60})\]\s*""")
+    private val TOPIC_TAG_PARTIAL_TAIL_REGEX = Regex("""(?is)\s*\[T(?:E(?:M(?:A(?::[^\]\r\n]*)?)?)?)?$""")
+
+    private val LOCAL_TOPIC_RULES: List<Pair<String, List<String>>> = listOf(
+        "Los últimos tiempos" to listOf("escatologia", "ultimos tiempos", "apocalipsis", "milenio", "arrebatamiento", "anticristo", "segunda venida", "fin del mundo", "tribulacion", "juicio final", "discurso de los olivos", "dolores de parto", "profecias del fin"),
+        "La Gracia y la Justificación" to listOf("gracia", "justificacion", "justificados", "soteriologia", "solo por fe", "sola gracia"),
+        "El Espíritu Santo" to listOf("espiritu santo", "pneumatologia", "consolador", "dones espirituales", "fruto del espiritu", "pentecostes", "nuevo nacimiento"),
+        "La Santa Trinidad" to listOf("trinidad", "trino", "tres personas", "padre hijo y espiritu"),
+        "Los Pactos Bíblicos" to listOf("pacto", "pactos", "antiguo pacto", "nuevo pacto", "pacto abrahamico", "pacto mosaico", "pacto davidico"),
+        "Paz ante la Ansiedad" to listOf("ansiedad", "angustia", "preocupacion", "miedo", "temor", "estres", "panico", "depresion"),
+        "El Perdón Bíblico" to listOf("perdon", "perdonar", "rencor", "amargura", "reconciliacion"),
+        "Fe y Obras" to listOf("fe y obras", "fe sin obras", "buenas obras", "santiago 2"),
+        "La Salvación en Cristo" to listOf("salvacion", "redencion", "expiacion", "cruz de cristo", "sacrificio de cristo", "vida eterna"),
+        "La Oración y el Ayuno" to listOf("oracion", "orar", "ayuno", "ayunar", "padre nuestro", "intercesion"),
+        "La Familia y el Matrimonio" to listOf("matrimonio", "esposo", "esposa", "familia", "crianza", "hijos", "divorcio"),
+        "El Sufrimiento y las Pruebas" to listOf("sufrimiento", "pruebas", "afliccion", "duelo", "dolor"),
+        "La Iglesia y el Bautismo" to listOf("iglesia", "bautismo", "santa cena", "eclesiologia", "cuerpo de cristo"),
+        "El Tabernáculo y Hebreos" to listOf("tabernaculo", "sacerdocio", "sumo sacerdote", "melquisedec", "arca del pacto"),
+        "La Voluntad de Dios" to listOf("voluntad de dios", "proposito", "llamado", "vocacion", "discernimiento"),
+        "La Armadura de Dios" to listOf("armadura de dios", "guerra espiritual", "batalla espiritual", "efesios 6"),
+        "El Pecado y el Arrepentimiento" to listOf("pecado", "arrepentimiento", "arrepentirse", "santificacion", "tentacion", "santidad"),
+        "Los Atributos de Dios" to listOf("nombres de dios", "atributos de dios", "soberania", "omnisciencia", "omnipotencia", "yahveh", "jehova"),
+        "El Amor de Dios" to listOf("amor de dios", "1 corintios 13", "agape", "amor al projimo"),
+        "Mayordomía y Finanzas" to listOf("diezmo", "ofrenda", "finanzas", "dinero", "mayordomia", "generosidad"),
+        "La Creación y el Origen" to listOf("creacion", "genesis 1", "imagen de dios", "adan y eva"),
+        "La Resurrección de Cristo" to listOf("resurreccion", "tumba vacia", "pascua"),
+        "La Persona de Jesucristo" to listOf("cristologia", "deidad de cristo", "encarnacion", "mesias"),
+        "Adoración y Salmos" to listOf("adoracion", "alabanza", "salmos", "culto"),
+        "Sabiduría y Proverbios" to listOf("sabiduria", "proverbios", "prudencia"),
+        "La Autoridad de las Escrituras" to listOf("inspiracion", "canon biblico", "hermeneutica", "inerrancia", "palabra de dios")
+    )
+
+    private fun normalizeForMatch(raw: String): String {
+        val decomposed = java.text.Normalizer.normalize(raw.lowercase(), java.text.Normalizer.Form.NFD)
+        return decomposed
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    fun extractAiTopicTag(text: String): String? {
+        val match = TOPIC_TAG_COMPLETE_REGEX.findAll(text).lastOrNull() ?: return null
+        val cleaned = match.groupValues[1]
+            .replace(Regex("[\\r\\n]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('.', ':', ';', '-', '—', '"', '\'', '«', '»')
+        if (cleaned.length < 3) return null
+        return if (cleaned.length > 46) cleaned.take(46).substringBeforeLast(" ").ifBlank { cleaned.take(46) } else cleaned
+    }
+
+    fun stripTopicTagForDisplay(text: String): String {
+        return text
+            .replace(TOPIC_TAG_COMPLETE_REGEX, "\n")
+            .replace(TOPIC_TAG_PARTIAL_TAIL_REGEX, "")
+            .trimEnd()
+    }
+
+    fun matchLocalDictionaryTopic(text: String): String? {
+        val norm = normalizeForMatch(text)
+        if (norm.isBlank()) return null
+        var bestTopic: String? = null
+        var bestScore = 0
+        for ((topic, keywords) in LOCAL_TOPIC_RULES) {
+            var score = 0
+            for (kw in keywords) {
+                if (norm.contains(kw)) {
+                    score += if (kw.contains(" ")) 3 else 2
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestTopic = topic
+            }
+        }
+        return if (bestScore >= 2) bestTopic else null
+    }
+
+    private fun extractCleanQueryTopic(firstQuestion: String): String {
+        var q = firstQuestion
+            .replace(Regex("[¿?¡!\"'«»]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        val prefixes = listOf(
+            Regex("""^(?i)(que|qué)\s+enseña\s+la\s+biblia\s+(sobre|acerca\s+de|de)\s+"""),
+            Regex("""^(?i)(que|qué)\s+dice\s+la\s+biblia\s+(sobre|acerca\s+de|de)\s+"""),
+            Regex("""^(?i)(cual|cuál)\s+es\s+el\s+significado\s+(de|del|de\s+la)\s+"""),
+            Regex("""^(?i)expl[ií]came\s+(la\s+doctrina\s+de\s+|sobre\s+|acerca\s+de\s+|el\s+significado\s+de\s+)?"""),
+            Regex("""^(?i)h[aá]blame\s+(sobre|acerca\s+de|de)\s+"""),
+            Regex("""^(?i)quiero\s+(entender|saber|aprender)\s+(sobre|acerca\s+de|de)?\s*"""),
+            Regex("""^(?i)(quien|quién)\s+(es|fue)\s+"""),
+            Regex("""^(?i)(como|cómo)\s+(enfrentar|superar|entender|aplicar)\s+"""),
+            Regex("""^(?i)(que|qué)\s+(es|son|significa|significan)\s+""")
+        )
+        for (p in prefixes) {
+            q = q.replace(p, "").trim()
+        }
+        q = q.replace(Regex("""(?i)\s+seg[uú]n\s+las?\s+(escrituras?|biblia)$"""), "").trim()
+        q = q.trim('.', ',', ';', ':', '-', '—')
+        if (q.length < 3) return "Estudio Teológico"
+
+        val capitalized = q.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        return if (capitalized.length > 42) {
+            capitalized.take(42).substringBeforeLast(" ").ifBlank { capitalized.take(42) }
+        } else {
+            capitalized
+        }
+    }
+
+    fun resolveConversationTopic(messages: List<ChatMessage>): String {
+        val aiTopic = messages.lastOrNull { !it.inferredTopic.isNullOrBlank() }?.inferredTopic?.trim()
+        if (!aiTopic.isNullOrBlank()) return aiTopic
+
+        val userText = messages.filter { it.isUser }.joinToString(" ") { it.text }
+        val assistantText = messages.filter { !it.isUser }.joinToString(" ") { it.text }
+        val weightedText = "$userText $userText $userText $assistantText"
+        val dictTopic = matchLocalDictionaryTopic(weightedText)
+        if (dictTopic != null) return dictTopic
+
+        val firstQ = messages.firstOrNull { it.isUser }?.text?.trim().orEmpty()
+        if (firstQ.isNotBlank()) return extractCleanQueryTopic(firstQ)
+        return "Estudio Teológico"
+    }
+
+    fun buildSafePdfFileName(topic: String): String {
+        val safeTopic = topic
+            .replace(Regex("(\\d):(\\d)"), "$1.$2")
+            .replace(Regex("""[\\/:*?"<>|\r\n]+"""), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('.', '-', ' ')
+            .take(46)
+            .trim()
+            .ifBlank { "Estudio Teológico" }
+        return "BibleVerse - $safeTopic.pdf"
+    }
+
     suspend fun askBibleQuestionStream(
         history: List<ChatMessage>,
         userQuestion: String,
+        requestTopicTag: Boolean = false,
         onChunk: suspend (String) -> Unit
     ): ChatMessage = withContext(Dispatchers.IO) {
         val resolvedApiKey = getEffectiveApiKey()
@@ -86,6 +230,12 @@ Pautas esenciales:
                 text = localResponse,
                 isUser = false
             )
+        }
+
+        val effectiveSystemPrompt = if (requestTopicTag) {
+            SYSTEM_PROMPT.trimIndent() + TOPIC_TAG_INSTRUCTION
+        } else {
+            SYSTEM_PROMPT.trimIndent()
         }
 
         val requestJson = JSONObject().apply {
@@ -120,7 +270,7 @@ Pautas esenciales:
             // System instruction
             val systemInstructionObj = JSONObject().apply {
                 val partsArray = JSONArray().apply {
-                    put(JSONObject().apply { put("text", SYSTEM_PROMPT.trimIndent()) })
+                    put(JSONObject().apply { put("text", effectiveSystemPrompt) })
                 }
                 put("parts", partsArray)
             }
@@ -201,12 +351,15 @@ Pautas esenciales:
 
                     if (modelEmittedChunk && fullAccumulatedText.isNotBlank()) {
                         Log.i(TAG, "Chat response streamed successfully with model: $modelName")
-                        val finalText = fullAccumulatedText.toString().trim()
+                        val rawFinal = fullAccumulatedText.toString().trim()
+                        val extractedTopic = extractAiTopicTag(rawFinal)
+                        val finalText = stripTopicTagForDisplay(rawFinal)
                         val suggestedRef = extractFirstBibleReference(finalText)
                         return@withContext ChatMessage(
                             text = finalText,
                             isUser = false,
-                            suggestedVerseReference = suggestedRef
+                            suggestedVerseReference = suggestedRef,
+                            inferredTopic = extractedTopic
                         )
                     }
                 } else {
@@ -217,12 +370,15 @@ Pautas esenciales:
             } catch (e: Exception) {
                 Log.w(TAG, "Exception streaming with model $modelName: ${e.message}")
                 if (modelEmittedChunk && fullAccumulatedText.isNotBlank()) {
-                    val finalText = fullAccumulatedText.toString().trim()
+                    val rawFinal = fullAccumulatedText.toString().trim()
+                    val extractedTopic = extractAiTopicTag(rawFinal)
+                    val finalText = stripTopicTagForDisplay(rawFinal)
                     val suggestedRef = extractFirstBibleReference(finalText)
                     return@withContext ChatMessage(
                         text = finalText,
                         isUser = false,
-                        suggestedVerseReference = suggestedRef
+                        suggestedVerseReference = suggestedRef,
+                        inferredTopic = extractedTopic
                     )
                 }
             }

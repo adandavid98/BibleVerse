@@ -1016,7 +1016,8 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         displayedText.append(chunkToAppend)
 
-                        val currentText = displayedText.toString()
+                        val rawDisplayed = displayedText.toString()
+                        val currentText = GeminiBibleChatService.stripTopicTagForDisplay(rawDisplayed)
                         val suggestedRef = GeminiBibleChatService.extractFirstBibleReference(currentText)
 
                         _isChatLoading.value = false
@@ -1046,10 +1047,17 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            val needsAiTopic = currentHistory.none { !it.inferredTopic.isNullOrBlank() } &&
+                GeminiBibleChatService.matchLocalDictionaryTopic(
+                    (currentHistory.filter { it.isUser }.map { it.text } + text).joinToString(" ")
+                ) == null
+
+            var streamedResult: ChatMessage? = null
             try {
-                GeminiBibleChatService.askBibleQuestionStream(
+                streamedResult = GeminiBibleChatService.askBibleQuestionStream(
                     history = currentHistory,
                     userQuestion = text,
+                    requestTopicTag = needsAiTopic,
                     onChunk = { chunk ->
                         val cleanChunk = chunk.replace("*", "").replace("#", "")
                         synchronized(fullTargetText) {
@@ -1069,14 +1077,17 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                 isStreamFinished = true
                 typewriterJob.join()
 
-                val finalCleanText = synchronized(fullTargetText) { fullTargetText.toString().trim() }
+                val rawFinal = synchronized(fullTargetText) { fullTargetText.toString().trim() }
+                val finalCleanText = GeminiBibleChatService.stripTopicTagForDisplay(rawFinal)
+                val finalTopic = streamedResult?.inferredTopic ?: GeminiBibleChatService.extractAiTopicTag(rawFinal)
                 if (finalCleanText.isNotBlank()) {
                     val finalRef = GeminiBibleChatService.extractFirstBibleReference(finalCleanText)
                     _chatMessages.value = _chatMessages.value.map { msg ->
                         if (msg.id == assistantMessageId) {
                             msg.copy(
                                 text = finalCleanText,
-                                suggestedVerseReference = finalRef
+                                suggestedVerseReference = finalRef,
+                                inferredTopic = finalTopic ?: msg.inferredTopic
                             )
                         } else {
                             msg
