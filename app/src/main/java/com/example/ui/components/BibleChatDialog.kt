@@ -150,12 +150,12 @@ fun BibleChatDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primary),
                         contentAlignment = Alignment.Center
@@ -164,95 +164,111 @@ fun BibleChatDialog(
                             imageVector = Icons.Filled.AutoAwesome,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Asistente Teológico Bíblico",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp
+                                fontSize = 16.sp
                             ),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
-                    if (chatMessages.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                if (!isExportingPdf && !isLoading) {
-                                    isExportingPdf = true
-                                    scope.launch {
-                                        try {
-                                            val snapshot = chatMessages.toList()
-                                            val pdfFile = withContext(Dispatchers.IO) {
-                                                ExportManager.exportChatToPdf(context, snapshot)
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (chatMessages.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    if (!isExportingPdf && !isLoading) {
+                                        isExportingPdf = true
+                                        scope.launch {
+                                            try {
+                                                val snapshot = chatMessages.toList()
+                                                val pdfFile = withContext(Dispatchers.IO) {
+                                                    ExportManager.exportChatToPdf(context, snapshot)
+                                                }
+                                                ExportManager.shareExportedFile(
+                                                    context = context,
+                                                    file = pdfFile,
+                                                    mimeType = "application/pdf",
+                                                    subject = pdfFile.nameWithoutExtension
+                                                )
+                                            } catch (e: Exception) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "No se pudo generar el PDF de la conversación",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            } finally {
+                                                isExportingPdf = false
                                             }
-                                            ExportManager.shareExportedFile(
-                                                context = context,
-                                                file = pdfFile,
-                                                mimeType = "application/pdf",
-                                                subject = pdfFile.nameWithoutExtension
-                                            )
-                                        } catch (e: Exception) {
-                                            Toast.makeText(
-                                                context,
-                                                "No se pudo generar el PDF de la conversación",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        } finally {
-                                            isExportingPdf = false
                                         }
                                     }
+                                },
+                                enabled = !isLoading && !isExportingPdf,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("btn_share_chat_pdf")
+                            ) {
+                                if (isExportingPdf) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Share,
+                                        contentDescription = "Compartir o descargar conversación en PDF",
+                                        tint = if (!isLoading) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                        },
+                                        modifier = Modifier.size(19.dp)
+                                    )
                                 }
-                            },
-                            enabled = !isLoading && !isExportingPdf,
-                            modifier = Modifier.testTag("btn_share_chat_pdf")
-                        ) {
-                            if (isExportingPdf) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            } else {
+                            }
+
+                            IconButton(
+                                onClick = onClearChat,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("btn_clear_chat")
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Share,
-                                    contentDescription = "Compartir o descargar conversación en PDF",
-                                    tint = if (!isLoading) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                    }
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = "Limpiar chat",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
 
                         IconButton(
-                            onClick = onClearChat,
-                            modifier = Modifier.testTag("btn_clear_chat")
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("btn_close_chat")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Delete,
-                                contentDescription = "Limpiar chat",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Cerrar",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
-                    }
-
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("btn_close_chat")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Cerrar",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
 
