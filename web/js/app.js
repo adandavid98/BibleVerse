@@ -3766,14 +3766,6 @@ document.addEventListener("DOMContentLoaded", () => {
     window.speechSynthesis?.cancel();
     aiChatModal.classList.remove("open");
   });
-  function escapePdfHtml(str) {
-    return (str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
   function extractBibleCitationsFromText(text) {
     const sortedNames = BIBLE_BOOKS.map(b => b.name).sort((a, b) => b.length - a.length);
     const escapedNames = sortedNames.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
@@ -3791,63 +3783,392 @@ document.addEventListener("DOMContentLoaded", () => {
     return found;
   }
 
-  function formatAssistantBodyForPdf(rawText) {
-    const lines = (rawText || "").replace(/\r\n/g, "\n").split("\n");
-    const htmlParts = [];
-    let inList = false;
+  // Motor ligero PDF 1.4 puro (100% offline, sin CDN, texto vectorial seleccionable, WinAnsi español)
+  function buildStructuredChatPdfBlob(validMsgs) {
+    const WINANSI_MAP = {
+      0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
+      0x2020: 0x86, 0x2021: 0x87, 0x02C6: 0x88, 0x2030: 0x89, 0x0160: 0x8A,
+      0x2039: 0x8B, 0x0152: 0x8C, 0x017D: 0x8E, 0x2018: 0x91, 0x2019: 0x92,
+      0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97,
+      0x02DC: 0x98, 0x2122: 0x99, 0x0161: 0x9A, 0x203A: 0x9B, 0x0153: 0x9C,
+      0x017E: 0x9E, 0x0178: 0x9F
+    };
 
-    const closeList = () => {
-      if (inList) {
-        htmlParts.push("</ul>");
-        inList = false;
+    const toWinAnsiPdfString = (str) => {
+      let out = "(";
+      for (const ch of (str || "")) {
+        const code = ch.codePointAt(0);
+        let byteVal = null;
+        if (code >= 0x20 && code <= 0x7E) {
+          byteVal = code;
+        } else if (code >= 0xA0 && code <= 0xFF) {
+          byteVal = code;
+        } else if (WINANSI_MAP[code] !== undefined) {
+          byteVal = WINANSI_MAP[code];
+        } else {
+          // Descomponer caracteres extendidos (ej. griego transliterado ē -> e, ō -> o)
+          const base = ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+          for (const bch of base) {
+            const bc = bch.codePointAt(0);
+            if (bc >= 0x20 && bc <= 0x7E) {
+              if (bc === 0x28 || bc === 0x29 || bc === 0x5C) out += "\\" + bch;
+              else out += bch;
+            }
+          }
+          continue;
+        }
+        if (byteVal === 0x28 || byteVal === 0x29 || byteVal === 0x5C) {
+          out += "\\" + String.fromCharCode(byteVal);
+        } else if (byteVal >= 0x20 && byteVal <= 0x7E) {
+          out += String.fromCharCode(byteVal);
+        } else {
+          out += "\\" + byteVal.toString(8).padStart(3, "0");
+        }
+      }
+      return out + ")";
+    };
+
+    // Medición precisa de ancho de texto con canvas 2D (+ factor de seguridad 1.04)
+    let measureCtx = null;
+    try {
+      if (typeof document !== "undefined") {
+        const c = document.createElement("canvas");
+        measureCtx = c.getContext("2d");
+      }
+    } catch (_) {}
+
+    const measureTextPt = (text, fontKey, fontSize) => {
+      if (measureCtx) {
+        const fontMap = {
+          F1: `${fontSize}px Helvetica, Arial, sans-serif`,
+          F2: `bold ${fontSize}px Helvetica, Arial, sans-serif`,
+          F3: `${fontSize}px Georgia, "Times New Roman", serif`,
+          F4: `bold ${fontSize}px Georgia, "Times New Roman", serif`
+        };
+        measureCtx.font = fontMap[fontKey] || fontMap.F1;
+        return measureCtx.measureText(text).width * 1.03;
+      }
+      const avgFactor = (fontKey === "F2" || fontKey === "F4") ? 0.56 : 0.52;
+      return text.length * fontSize * avgFactor;
+    };
+
+    const wrapLines = (text, fontKey, fontSize, maxWidth) => {
+      const words = (text || "").trim().split(/\s+/).filter(Boolean);
+      const lines = [];
+      if (!words.length) return lines;
+      let cur = "";
+      for (const word of words) {
+        const cand = cur ? `${cur} ${word}` : word;
+        if (measureTextPt(cand, fontKey, fontSize) <= maxWidth) {
+          cur = cand;
+        } else {
+          if (cur) lines.push(cur);
+          if (measureTextPt(word, fontKey, fontSize) <= maxWidth) {
+            cur = word;
+          } else {
+            let chunk = "";
+            for (const ch of word) {
+              if (measureTextPt(chunk + ch, fontKey, fontSize) <= maxWidth) {
+                chunk += ch;
+              } else {
+                if (chunk) lines.push(chunk);
+                chunk = ch;
+              }
+            }
+            cur = chunk;
+          }
+        }
+      }
+      if (cur) lines.push(cur);
+      return lines;
+    };
+
+    const sanitizeLine = (raw) => (raw || "")
+      .replace(/^\s*#{1,6}\s*/, "")
+      .replace(/\*\*/g, "")
+      .replace(/__/g, "")
+      .replace(/`/g, "")
+      .replace(/\*([^*\n]+)\*/g, "$1")
+      .replace(/\*/g, "")
+      .replace(/\s+--\s+/g, " — ")
+      .trim();
+
+    const pageWidth = 595.28;
+    const pageHeight = 841.89;
+    const margin = 42;
+    const contentWidth = pageWidth - margin * 2;
+    const footerTopY = pageHeight - 36;
+    const maxContentBottomY = footerTopY - 16;
+
+    const toPdfY = (topY) => (pageHeight - topY).toFixed(2);
+    const rgb = (r, g, b) => `${(r / 255).toFixed(3)} ${(g / 255).toFixed(3)} ${(b / 255).toFixed(3)}`;
+
+    const pages = [];
+    let cmds = [];
+    let currentY = margin;
+
+    const drawText = (text, x, topY, fontKey, fontSize, colorRgb, align = "left") => {
+      let drawX = x;
+      if (align === "right") {
+        drawX = x - measureTextPt(text, fontKey, fontSize);
+      } else if (align === "center") {
+        drawX = x - measureTextPt(text, fontKey, fontSize) / 2;
+      }
+      cmds.push(`BT /${fontKey} ${fontSize.toFixed(1)} Tf ${colorRgb} rg 1 0 0 1 ${drawX.toFixed(2)} ${toPdfY(topY)} Tm ${toWinAnsiPdfString(text)} Tj ET`);
+    };
+
+    const drawLine = (x1, y1, x2, y2, widthPt, colorRgb) => {
+      cmds.push(`q ${widthPt.toFixed(2)} w ${colorRgb} RG ${x1.toFixed(2)} ${toPdfY(y1)} m ${x2.toFixed(2)} ${toPdfY(y2)} l S Q`);
+    };
+
+    const drawRect = (x, topY, w, h, fillRgb, strokeRgb = null, strokeW = 1) => {
+      const bottomPdfY = (pageHeight - (topY + h)).toFixed(2);
+      if (fillRgb && strokeRgb) {
+        cmds.push(`q ${strokeW.toFixed(2)} w ${fillRgb} rg ${strokeRgb} RG ${x.toFixed(2)} ${bottomPdfY} ${w.toFixed(2)} ${h.toFixed(2)} re B Q`);
+      } else if (fillRgb) {
+        cmds.push(`q ${fillRgb} rg ${x.toFixed(2)} ${bottomPdfY} ${w.toFixed(2)} ${h.toFixed(2)} re f Q`);
+      } else if (strokeRgb) {
+        cmds.push(`q ${strokeW.toFixed(2)} w ${strokeRgb} RG ${x.toFixed(2)} ${bottomPdfY} ${w.toFixed(2)} ${h.toFixed(2)} re S Q`);
       }
     };
 
-    const inlineClean = str => escapePdfHtml(
-      str
-        .replace(/^\s*#{1,6}\s*/, "")
-        .replace(/\*\*([\s\S]+?)\*\*/g, "$1")
-        .replace(/__([\s\S]+?)__/g, "$1")
-        .replace(/\*([^*\n]+)\*/g, "$1")
-        .replace(/`([^`]+)`/g, "$1")
-        .replace(/\*{1,}|#{1,}/g, "")
-        .replace(/\s+--\s+/g, " — ")
-        .trim()
-    );
+    const COLOR_GOLD = rgb(158, 107, 40);
+    const COLOR_GOLD_LINE = rgb(180, 130, 60);
+    const COLOR_GOLD_BAR = rgb(200, 160, 60);
+    const COLOR_NAVY = rgb(26, 47, 75);
+    const COLOR_DARK = rgb(15, 23, 42);
+    const COLOR_BODY = rgb(33, 37, 41);
+    const COLOR_SLATE = rgb(51, 65, 85);
+    const COLOR_MUTED = rgb(100, 116, 139);
+    const COLOR_FOOTER = rgb(148, 163, 184);
+    const COLOR_BLUE = rgb(29, 78, 216);
+    const COLOR_LIGHT_DIV = rgb(226, 232, 240);
+    const COLOR_USER_BG = rgb(241, 245, 249);
+    const COLOR_INDEX_BG = rgb(248, 250, 252);
+    const COLOR_INDEX_BORDER = rgb(203, 213, 225);
 
-    for (const rawLine of lines) {
-      const trimmed = rawLine.trim();
-      if (!trimmed || /^[-*_]{3,}$/.test(trimmed)) {
-        closeList();
-        continue;
+    const userMsgs = validMsgs.filter(m => m.isUser);
+    const firstQuestion = sanitizeLine(userMsgs[0]?.text || "").replace(/\s+/g, " ");
+    const resolvedTitle = firstQuestion
+      ? (firstQuestion.length > 76 ? `${firstQuestion.slice(0, 73)}...` : firstQuestion)
+      : "Estudio y Consulta Teológica";
+
+    const exportDateStr = new Date().toLocaleString("es-ES", {
+      day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
+    });
+
+    const startFirstPage = () => {
+      cmds = [];
+      let y = margin + 8;
+      drawText("BIBLEVERSE • ESTUDIO TEOLÓGICO", margin, y, "F2", 9, COLOR_GOLD);
+      y += 18;
+      const titleLines = wrapLines(resolvedTitle, "F4", 15.5, contentWidth);
+      for (const tl of titleLines) {
+        drawText(tl, margin, y, "F4", 15.5, COLOR_NAVY);
+        y += 19;
       }
-      const isMdHeading = /^#{1,6}\s+/.test(trimmed);
-      const isBullet = /^[-•*]\s+/.test(trimmed);
-      if (isBullet) {
-        if (!inList) {
-          htmlParts.push('<ul class="pdf-list">');
-          inList = true;
+      const metaText = `Exportado: ${exportDateStr}   •   ${userMsgs.length} consulta(s) • ${validMsgs.length} mensaje(s)`;
+      drawText(metaText, margin, y + 2, "F1", 9.2, COLOR_MUTED);
+      y += 12;
+      drawLine(margin, y, pageWidth - margin, y, 2, COLOR_GOLD_LINE);
+      currentY = y + 18;
+    };
+
+    const startNextPage = () => {
+      pages.push(cmds);
+      cmds = [];
+      const y = margin + 6;
+      drawText("BibleVerse • Estudio y Consulta Teológica", margin, y, "F2", 9, COLOR_MUTED);
+      drawLine(margin, y + 8, pageWidth - margin, y + 8, 1, COLOR_LIGHT_DIV);
+      currentY = y + 24;
+    };
+
+    const ensureSpace = (neededHeight) => {
+      if (currentY + neededHeight > maxContentBottomY) {
+        startNextPage();
+      }
+    };
+
+    startFirstPage();
+
+    const allCitations = [];
+    const seenAll = new Set();
+    let questionCounter = 0;
+
+    for (let idx = 0; idx < validMsgs.length; idx++) {
+      const msg = validMsgs[idx];
+      if (msg.isUser) {
+        questionCounter++;
+        const cleanQ = sanitizeLine(msg.text.replace(/\n/g, " "));
+        const qLines = wrapLines(cleanQ, "F2", 10.5, contentWidth - 24);
+        const boxHeight = 22 + qLines.length * 14.5 + 10;
+        ensureSpace(boxHeight + 8);
+
+        const boxTop = currentY;
+        drawRect(margin, boxTop, contentWidth, boxHeight, COLOR_USER_BG);
+        drawRect(margin, boxTop, 3.5, boxHeight, COLOR_NAVY);
+        drawText(`CONSULTA #${questionCounter}`, margin + 12, boxTop + 14, "F2", 8.5, COLOR_NAVY);
+
+        let qY = boxTop + 30;
+        for (const ql of qLines) {
+          drawText(ql, margin + 12, qY, "F2", 10.5, COLOR_DARK);
+          qY += 14.5;
         }
-        htmlParts.push(`<li>${inlineClean(trimmed.replace(/^[-•*]\s+/, ""))}</li>`);
-        continue;
-      }
-
-      closeList();
-      const cleanedText = inlineClean(trimmed);
-      if (!cleanedText) continue;
-      const isNumberedHeading = cleanedText.length <= 92 && (isMdHeading || /^(\d+\.|[IVX]+\.)\s+/.test(cleanedText));
-      if (isNumberedHeading) {
-        htmlParts.push(`<h4 class="pdf-subheading">${cleanedText}</h4>`);
+        currentY = boxTop + boxHeight + 12;
       } else {
-        htmlParts.push(`<p class="pdf-paragraph">${cleanedText}</p>`);
+        // Omitir el saludo automático inicial si apareció antes de la primera consulta
+        if (idx === 0 && !validMsgs[0].isUser) continue;
+
+        ensureSpace(34);
+        const labelY = currentY + 10;
+        drawText("RESPUESTA TEOLÓGICA", margin + 10, labelY, "F2", 8.5, COLOR_GOLD);
+        currentY = labelY + 14;
+
+        const rawLines = (msg.text || "").replace(/\r\n/g, "\n").split("\n");
+        for (const rawLine of rawLines) {
+          const trimmed = rawLine.trim();
+          if (!trimmed) {
+            currentY += 5;
+            continue;
+          }
+          if (/^[-*_]{3,}$/.test(trimmed)) continue;
+
+          const isMdHeading = trimmed.startsWith("#");
+          const isBullet = /^[-•*]\s+/.test(trimmed);
+          const cleaned = isBullet
+            ? sanitizeLine(trimmed.replace(/^[-•*]\s+/, ""))
+            : sanitizeLine(trimmed);
+          if (!cleaned) continue;
+
+          const isNumberedHeading = !isBullet && cleaned.length <= 92 &&
+            (isMdHeading || /^(\d+\.|[IVX]+\.)\s+/.test(cleaned));
+
+          const fontKey = isNumberedHeading ? "F2" : (isBullet ? "F1" : "F3");
+          const fontSize = isNumberedHeading ? 10.5 : (isBullet ? 10 : 10.2);
+          const colorRgb = isNumberedHeading ? COLOR_NAVY : (isBullet ? COLOR_SLATE : COLOR_BODY);
+          const leftX = isBullet ? margin + 20 : margin + 12;
+          const wrapW = (pageWidth - margin) - leftX - 4;
+          const lineStep = isNumberedHeading ? 15 : 14.2;
+          const wrapped = wrapLines(isBullet ? `• ${cleaned}` : cleaned, fontKey, fontSize, wrapW);
+
+          if (isNumberedHeading) {
+            ensureSpace(lineStep + 18);
+            currentY += 3;
+          }
+
+          for (const wl of wrapped) {
+            ensureSpace(lineStep + 4);
+            const lineTop = currentY - 10;
+            drawText(wl, leftX, currentY, fontKey, fontSize, colorRgb);
+            drawLine(margin + 2, lineTop, margin + 2, currentY + 3, 2.5, COLOR_GOLD_BAR);
+            currentY += lineStep;
+          }
+          currentY += isNumberedHeading ? 3 : 4;
+        }
+
+        const msgCites = extractBibleCitationsFromText(msg.text);
+        msgCites.forEach(c => {
+          if (!seenAll.has(c)) {
+            seenAll.add(c);
+            allCitations.push(c);
+          }
+        });
+        if (msgCites.length > 0) {
+          const citeLines = wrapLines(`Referencias citadas: ${msgCites.join(" • ")}`, "F2", 9, contentWidth - 16);
+          ensureSpace(citeLines.length * 13 + 8);
+          currentY += 2;
+          for (const cl of citeLines) {
+            drawText(cl, margin + 12, currentY, "F2", 9, COLOR_BLUE);
+            currentY += 13;
+          }
+        }
+
+        currentY += 8;
+        if (idx < validMsgs.length - 1) {
+          ensureSpace(12);
+          drawLine(margin, currentY, pageWidth - margin, currentY, 1, COLOR_LIGHT_DIV);
+          currentY += 14;
+        }
       }
     }
 
-    closeList();
-    return htmlParts.join("");
+    if (allCitations.length > 0) {
+      const indexLines = wrapLines(allCitations.join("  •  "), "F1", 9.2, contentWidth - 24);
+      const boxH = 26 + indexLines.length * 13.5 + 8;
+      ensureSpace(boxH + 12);
+      currentY += 4;
+      drawRect(margin, currentY, contentWidth, boxH, COLOR_INDEX_BG, COLOR_INDEX_BORDER, 1);
+      drawText("ÍNDICE DE PASAJES BÍBLICOS CITADOS EN ESTA SESIÓN", margin + 12, currentY + 15, "F2", 8.5, COLOR_NAVY);
+      let iy = currentY + 30;
+      for (const il of indexLines) {
+        drawText(il, margin + 12, iy, "F1", 9.2, COLOR_MUTED);
+        iy += 13.5;
+      }
+    }
+
+    pages.push(cmds);
+
+    // Agregar pie de página con total de páginas en todas las hojas
+    const totalPages = pages.length;
+    for (let p = 0; p < totalPages; p++) {
+      const pCmds = pages[p];
+      pCmds.push(`q 1.00 w ${COLOR_LIGHT_DIV} RG ${margin.toFixed(2)} ${toPdfY(footerTopY - 8)} m ${(pageWidth - margin).toFixed(2)} ${toPdfY(footerTopY - 8)} l S Q`);
+      pCmds.push(`BT /F1 8.5 Tf ${COLOR_FOOTER} rg 1 0 0 1 ${margin.toFixed(2)} ${toPdfY(footerTopY + 6)} Tm ${toWinAnsiPdfString(BIBLEVERSE_WATERMARK)} Tj ET`);
+      const pageLabel = `Página ${p + 1} de ${totalPages}`;
+      const labelX = (pageWidth - margin) - measureTextPt(pageLabel, "F1", 8.5);
+      pCmds.push(`BT /F1 8.5 Tf ${COLOR_FOOTER} rg 1 0 0 1 ${labelX.toFixed(2)} ${toPdfY(footerTopY + 6)} Tm ${toWinAnsiPdfString(pageLabel)} Tj ET`);
+    }
+
+    // Ensamblar documento PDF 1.4 válido con tabla xref exacta
+    const objects = [];
+    const addObj = (body) => {
+      objects.push(body);
+      return objects.length;
+    };
+
+    const catalogId = addObj(""); // 1
+    const pagesId = addObj("");   // 2
+    const f1Id = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+    const f2Id = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+    const f3Id = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>");
+    const f4Id = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold /Encoding /WinAnsiEncoding >>");
+
+    const pageObjIds = [];
+    for (const pCmds of pages) {
+      const stream = pCmds.join("\n") + "\n";
+      const contentId = addObj(`<< /Length ${stream.length} >>\nstream\n${stream}endstream`);
+      const pageId = addObj(
+        `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pageWidth.toFixed(2)} ${pageHeight.toFixed(2)}] ` +
+        `/Resources << /Font << /F1 ${f1Id} 0 R /F2 ${f2Id} 0 R /F3 ${f3Id} 0 R /F4 ${f4Id} 0 R >> >> ` +
+        `/Contents ${contentId} 0 R >>`
+      );
+      pageObjIds.push(pageId);
+    }
+
+    objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
+    objects[pagesId - 1] = `<< /Type /Pages /Kids [${pageObjIds.map(id => `${id} 0 R`).join(" ")}] /Count ${pageObjIds.length} >>`;
+
+    let pdf = "%PDF-1.4\n";
+    const offsets = [0];
+    for (let i = 0; i < objects.length; i++) {
+      offsets.push(pdf.length);
+      pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
+    }
+    const xrefOffset = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= objects.length; i++) {
+      pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+    }
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+
+    const bytes = new Uint8Array(pdf.length);
+    for (let i = 0; i < pdf.length; i++) {
+      bytes[i] = pdf.charCodeAt(i) & 0xFF;
+    }
+    return new Blob([bytes], { type: "application/pdf" });
   }
 
-  function exportChatConversationToPdf() {
+  async function exportChatConversationToPdf() {
     const validMsgs = state.chatMessages.filter(m => (m.text || "").trim().length > 0 && !(m.text || "").trim().startsWith("⏳"));
     const userMsgs = validMsgs.filter(m => m.isUser);
     if (userMsgs.length === 0) {
@@ -3855,238 +4176,40 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    const win = window.open("", "_blank");
-    if (!win) {
-      showToast("⚠️ Permite las ventanas emergentes para generar el PDF");
-      return;
-    }
+    try {
+      const pdfBlob = buildStructuredChatPdfBlob(validMsgs);
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
+      const fileName = `BibleVerse_Estudio_Teologico_${stamp}.pdf`;
+      const pdfFile = new File([pdfBlob], fileName, { type: "application/pdf" });
 
-    const firstQuestion = cleanAiMarkdownToPlainText(userMsgs[0].text).replace(/\s+/g, " ").trim();
-    const docTopic = firstQuestion.length > 76 ? `${firstQuestion.slice(0, 73)}...` : (firstQuestion || "Estudio y Consulta Teológica");
-    const nowStr = new Date().toLocaleString("es-ES", {
-      day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
-    });
-
-    const allCitations = [];
-    const seenAll = new Set();
-    let qCount = 0;
-
-    const turnsHtml = validMsgs.map((msg, idx) => {
-      if (msg.isUser) {
-        qCount++;
-        return `
-          <section class="pdf-turn pdf-user-card">
-            <div class="pdf-role-row">
-              <span class="pdf-role-user">CONSULTA #${qCount}</span>
-            </div>
-            <p class="pdf-user-text">${escapePdfHtml(cleanAiMarkdownToPlainText(msg.text))}</p>
-          </section>
-        `;
+      if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+        try {
+          await navigator.share({
+            files: [pdfFile],
+            title: "Estudio Teológico - BibleVerse",
+            text: "Estudio y consulta teológica exportada desde BibleVerse"
+          });
+          return;
+        } catch (err) {
+          if (err?.name === "AbortError") return;
+        }
       }
 
-      // Omitir el saludo automático inicial si fue el primer mensaje y no hubo pregunta previa
-      if (idx === 0 && !validMsgs[0].isUser) return "";
-
-      const cites = extractBibleCitationsFromText(msg.text);
-      cites.forEach(c => {
-        if (!seenAll.has(c)) {
-          seenAll.add(c);
-          allCitations.push(c);
-        }
-      });
-
-      const citesHtml = cites.length > 0
-        ? `<div class="pdf-cites-row"><strong>Referencias citadas:</strong> ${cites.map(c => `<span class="pdf-cite-chip">${escapePdfHtml(c)}</span>`).join("")}</div>`
-        : "";
-
-      return `
-        <section class="pdf-turn pdf-assistant-card">
-          <div class="pdf-role-row">
-            <span class="pdf-role-assistant">RESPUESTA TEOLÓGICA</span>
-          </div>
-          ${formatAssistantBodyForPdf(msg.text)}
-          ${citesHtml}
-        </section>
-      `;
-    }).join("");
-
-    const indexHtml = allCitations.length > 0
-      ? `
-        <aside class="pdf-index-box">
-          <div class="pdf-index-title">📖 ÍNDICE DE PASAJES BÍBLICOS CITADOS EN ESTA SESIÓN</div>
-          <div class="pdf-index-list">${allCitations.map(c => escapePdfHtml(c)).join(" &nbsp;•&nbsp; ")}</div>
-        </aside>
-      `
-      : "";
-
-    win.document.write(`
-      <!DOCTYPE html>
-      <html lang="es">
-      <head>
-        <meta charset="UTF-8">
-        <title>Estudio Teológico - BibleVerse</title>
-        <style>
-          @page { size: A4; margin: 16mm 15mm 18mm 15mm; }
-          * { box-sizing: border-box; }
-          body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            color: #1E293B;
-            max-width: 760px;
-            margin: 0 auto;
-            padding: 12px 6px 28px;
-            line-height: 1.55;
-          }
-          .pdf-header {
-            border-bottom: 2px solid #B4823C;
-            padding-bottom: 12px;
-            margin-bottom: 20px;
-          }
-          .pdf-eyebrow {
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 0.12em;
-            color: #9E6B28;
-            text-transform: uppercase;
-          }
-          .pdf-title {
-            font-family: Georgia, "Times New Roman", serif;
-            font-size: 20px;
-            color: #1A2F4B;
-            margin: 4px 0 8px;
-            line-height: 1.3;
-          }
-          .pdf-meta {
-            font-size: 11px;
-            color: #64748B;
-          }
-          .pdf-turn {
-            margin-bottom: 16px;
-            page-break-inside: avoid;
-          }
-          .pdf-user-card {
-            background: #F1F5F9;
-            border-left: 4px solid #1A2F4B;
-            border-radius: 6px;
-            padding: 11px 14px;
-          }
-          .pdf-assistant-card {
-            border-left: 3px solid #C8A03C;
-            padding: 4px 0 6px 14px;
-            margin-bottom: 20px;
-            border-bottom: 1px solid #E2E8F0;
-            padding-bottom: 14px;
-          }
-          .pdf-role-row {
-            margin-bottom: 5px;
-          }
-          .pdf-role-user {
-            font-size: 10px;
-            font-weight: 800;
-            letter-spacing: 0.08em;
-            color: #1A2F4B;
-          }
-          .pdf-role-assistant {
-            font-size: 10px;
-            font-weight: 800;
-            letter-spacing: 0.08em;
-            color: #9E6B28;
-          }
-          .pdf-user-text {
-            margin: 0;
-            font-size: 13px;
-            font-weight: 600;
-            color: #0F172A;
-          }
-          .pdf-subheading {
-            font-size: 13px;
-            font-weight: 700;
-            color: #1A2F4B;
-            margin: 10px 0 4px;
-          }
-          .pdf-paragraph {
-            font-family: Georgia, "Times New Roman", serif;
-            font-size: 12.5px;
-            color: #212529;
-            margin: 0 0 8px;
-          }
-          .pdf-list {
-            margin: 4px 0 8px 18px;
-            padding: 0;
-            font-size: 12px;
-            color: #334155;
-          }
-          .pdf-list li {
-            margin-bottom: 4px;
-          }
-          .pdf-cites-row {
-            margin-top: 8px;
-            font-size: 11px;
-            color: #475569;
-            display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            gap: 5px;
-          }
-          .pdf-cite-chip {
-            display: inline-block;
-            background: #EFF6FF;
-            color: #1D4ED8;
-            font-weight: 600;
-            padding: 2px 7px;
-            border-radius: 4px;
-            font-size: 10.5px;
-          }
-          .pdf-index-box {
-            margin-top: 18px;
-            padding: 12px 14px;
-            background: #F8FAFC;
-            border: 1px solid #CBD5E1;
-            border-radius: 6px;
-            page-break-inside: avoid;
-          }
-          .pdf-index-title {
-            font-size: 10.5px;
-            font-weight: 800;
-            letter-spacing: 0.06em;
-            color: #1A2F4B;
-            margin-bottom: 6px;
-          }
-          .pdf-index-list {
-            font-size: 11.5px;
-            color: #475569;
-            line-height: 1.6;
-          }
-          .pdf-footer {
-            margin-top: 24px;
-            padding-top: 10px;
-            border-top: 1px solid #E2E8F0;
-            display: flex;
-            justify-content: space-between;
-            font-size: 10.5px;
-            color: #94A3B8;
-          }
-          @media print {
-            body { padding: 0; }
-          }
-        </style>
-      </head>
-      <body>
-        <header class="pdf-header">
-          <div class="pdf-eyebrow">BIBLEVERSE • ESTUDIO TEOLÓGICO</div>
-          <h1 class="pdf-title">${escapePdfHtml(docTopic)}</h1>
-          <div class="pdf-meta">Exportado: ${escapePdfHtml(nowStr)} &nbsp;•&nbsp; ${userMsgs.length} consulta(s) &nbsp;•&nbsp; ${validMsgs.length} mensaje(s)</div>
-        </header>
-        <main>${turnsHtml}</main>
-        ${indexHtml}
-        <footer class="pdf-footer">
-          <span>${escapePdfHtml(BIBLEVERSE_WATERMARK)}</span>
-          <span>Documento generado desde BibleVerse</span>
-        </footer>
-        <script>window.onload = () => window.print();<\/script>
-      </body>
-      </html>
-    `);
-    win.document.close();
+      // Respaldo directo en navegadores de escritorio que no soportan Web Share con archivos
+      const url = URL.createObjectURL(pdfBlob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast("📄 PDF estructurado descargado");
+    } catch (err) {
+      console.error("Error generando PDF del chat:", err);
+      showToast("⚠️ No se pudo generar el PDF de la conversación");
+    }
   }
 
   document.getElementById("btn-share-ai-chat-pdf")?.addEventListener("click", () => {
