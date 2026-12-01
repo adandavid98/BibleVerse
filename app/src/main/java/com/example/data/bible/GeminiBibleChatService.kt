@@ -211,11 +211,13 @@ object GeminiBibleChatService {
         val resolvedApiKey = getEffectiveApiKey()
         val isKeyConfigured = resolvedApiKey.isNotBlank() && !forceOffline
 
+        val effectiveMode = TheologicalKnowledgeEngine.inferBestModeIfAuto(studyMode, userQuestion)
+
         if (!isKeyConfigured) {
             val localResponse = TheologicalKnowledgeEngine.generateRigorousOfflineResponse(
                 context = context,
                 question = userQuestion,
-                mode = studyMode,
+                mode = effectiveMode,
                 depthPreference = depthPreference
             )
             onChunk(localResponse)
@@ -223,11 +225,9 @@ object GeminiBibleChatService {
                 text = localResponse,
                 isUser = false,
                 suggestedVerseReference = extractFirstBibleReference(localResponse),
-                studyMode = studyMode
+                studyMode = effectiveMode
             )
         }
-
-        val effectiveMode = TheologicalKnowledgeEngine.inferBestModeIfAuto(studyMode, userQuestion)
         val effectiveDepth = TheologicalKnowledgeEngine.resolveEffectiveDepth(
             question = userQuestion,
             mode = effectiveMode,
@@ -378,7 +378,7 @@ object GeminiBibleChatService {
                             isUser = false,
                             suggestedVerseReference = suggestedRef,
                             inferredTopic = extractedTopic,
-                            studyMode = studyMode
+                            studyMode = effectiveMode
                         )
                     }
                 } else {
@@ -399,7 +399,7 @@ object GeminiBibleChatService {
                         isUser = false,
                         suggestedVerseReference = suggestedRef,
                         inferredTopic = extractedTopic,
-                        studyMode = studyMode
+                        studyMode = effectiveMode
                     )
                 }
             }
@@ -419,7 +419,7 @@ object GeminiBibleChatService {
         val fallbackBody = TheologicalKnowledgeEngine.generateRigorousOfflineResponse(
             context = context,
             question = userQuestion,
-            mode = studyMode,
+            mode = effectiveMode,
             depthPreference = depthPreference
         )
         val fallbackText = diagnosticNotice + fallbackBody
@@ -428,7 +428,7 @@ object GeminiBibleChatService {
             text = fallbackText,
             isUser = false,
             suggestedVerseReference = extractFirstBibleReference(fallbackText),
-            studyMode = studyMode
+            studyMode = effectiveMode
         )
     }
 

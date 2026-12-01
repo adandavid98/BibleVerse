@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = 'bibleverse-pwa-v2.5.49';
+const CACHE_NAME = 'bibleverse-pwa-v2.5.50';
 const OFFLINE_BIBLE_CACHE = 'bibleverse-offline-bibles-v1';
 const STATIC_ASSETS = [
   './',
@@ -77,7 +77,7 @@ const STATIC_ASSETS = [
 ];
 
 // Elimina la bandera `redirected` de respuestas (Vercel cleanUrls devuelve 308 -> /app)
-// para evitar que Chrome bloquee respuestas cacheadas en navegaciÃ³n offline.
+// para evitar que Chrome bloquee respuestas cacheadas en navegación offline.
 async function toCleanResponse(response) {
   if (!response || !response.redirected) return response;
   const body = await response.arrayBuffer();
@@ -110,7 +110,7 @@ self.addEventListener('install', (event) => {
         }
       })
     );
-    // Pre-cachear los 66 libros de las 5 versiones integradas en la instalaciÃ³n del SW
+    // Pre-cachear los 66 libros de las 5 versiones integradas en la instalación del SW
     try {
       const bibleCache = await caches.open(OFFLINE_BIBLE_CACHE);
       const bundledVersions = ['RVR1960', 'NVI', 'TLA', 'DHH', 'NBLA'];
@@ -137,7 +137,7 @@ self.addEventListener('install', (event) => {
         );
       }
     } catch {
-      // Ignorar si falla la apertura de cachÃ©
+      // Ignorar si falla la apertura de caché
     }
   })());
   self.skipWaiting();
@@ -165,12 +165,12 @@ self.addEventListener('activate', (event) => {
               await bibleCache.put(bookUrl, resp);
             }
           } catch {
-            // Si estÃ¡ offline al activar, sanitizeOfflineBookData corrige al leer
+            // Si está offline al activar, sanitizeOfflineBookData corrige al leer
           }
         })
       );
     } catch {
-      // Ignorar error de cachÃ© offline
+      // Ignorar error de caché offline
     }
   })());
   self.clients.claim();
@@ -186,7 +186,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // App shell files (.html, .js, .css, /app) y JSON de planes -> Network first con fallback limpio a cachÃ©
+  // App shell files (.html, .js, .css, /app) y JSON de planes -> Network first con fallback limpio a caché
   if (
     event.request.mode === 'navigate' ||
     url.pathname.endsWith('.html') ||
@@ -218,7 +218,7 @@ self.addEventListener('fetch', (event) => {
             (await caches.match('./index.html'));
           if (fallback) return toCleanResponse(fallback);
         }
-        return new Response('Sin conexiÃ³n', { status: 503, statusText: 'Offline' });
+        return new Response('Sin conexión', { status: 503, statusText: 'Offline' });
       }
     })());
     return;

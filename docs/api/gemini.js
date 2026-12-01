@@ -24,16 +24,16 @@ export default async function handler(req, res) {
     });
   }
 
-  const { contents, systemInstruction, generationConfig } = req.body || {};
+  const { contents, systemInstruction, generationConfig, stream } = req.body || {};
   if (!contents) {
     return res.status(400).json({ error: 'Cuerpo de petición incompleto (requiere contents).' });
   }
 
   const models = [
-    'gemini-flash-lite-latest',
-    'gemini-3.1-flash-lite',
+    'gemini-3-flash-preview',
+    'gemini-3.1-flash-lite-preview',
     'gemini-flash-latest',
-    'gemini-3.8-flash',
+    'gemini-flash-lite-latest',
     'gemini-2.5-flash-lite'
   ];
 
@@ -41,10 +41,15 @@ export default async function handler(req, res) {
 
   for (const model of models) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const endpoint = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:${endpoint}&key=${apiKey}`.replace('generateContent&', 'generateContent?');
+      const modelGenCfg = Object.assign({}, generationConfig || { temperature: 0.4, maxOutputTokens: 900 });
+      if (model.includes('gemini-3-flash')) {
+        modelGenCfg.thinkingConfig = { thinkingBudget: 0 };
+      }
       const payload = {
         contents,
-        generationConfig: generationConfig || { temperature: 0.4, maxOutputTokens: 900 }
+        generationConfig: modelGenCfg
       };
 
       if (systemInstruction) {
@@ -58,6 +63,18 @@ export default async function handler(req, res) {
       });
 
       if (response.ok) {
+        if (stream && response.body) {
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(decoder.decode(value, { stream: true }));
+          }
+          return res.end();
+        }
         const data = await response.json();
         const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (text && text.trim().length > 0) {

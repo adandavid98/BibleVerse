@@ -3639,21 +3639,14 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
 
-    const hasAnyUserTurn = state.chatMessages.some(m => m.isUser && (m.text || "").trim().length > 0);
     aiMessagesEl.innerHTML = state.chatMessages.map((msg, idx) => {
       const formattedHtml = formatChatMarkdownWithCitations(msg.text);
       const bubbleWidthStyle = msg.isUser ? "max-width:88%;" : "width:100%; max-width:100%;";
-      const isPendingPlaceholder = !msg.isUser && (msg.text || "").trim().startsWith("⏳");
-      const showFollowUpPills = !msg.isUser && !isPendingPlaceholder && !(idx === 0 && !hasAnyUserTurn);
       return `
         <div class="chat-msg-bubble" data-msg-idx="${idx}" style="align-self:${msg.isUser ? "flex-end" : "flex-start"}; ${bubbleWidthStyle} background:${msg.isUser ? "var(--primary-color)" : "var(--surface-color)"}; color:${msg.isUser ? "var(--on-primary)" : "var(--text-primary)"}; padding:12px 14px; border-radius:16px; border:1px solid var(--border-color); font-size:0.9rem; line-height:1.58;">
           <div class="chat-msg-body">${formattedHtml}</div>
           ${!msg.isUser ? `
             <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; justify-content:flex-end;">
-              ${showFollowUpPills ? `
-                <button class="action-pill btn-chat-brief" data-idx="${idx}" style="font-size:0.7rem; padding:3px 8px;">⚡ Breve</button>
-                <button class="action-pill btn-chat-deep" data-idx="${idx}" style="font-size:0.7rem; padding:3px 8px;">🔎 Profundizar</button>
-              ` : ""}
               <button class="action-pill btn-chat-tts" data-idx="${idx}" style="font-size:0.7rem; padding:3px 8px;">🔊 Escuchar</button>
               <button class="action-pill btn-chat-copy" data-idx="${idx}" style="font-size:0.7rem; padding:3px 8px;">📋 Copiar</button>
             </div>
@@ -3705,27 +3698,9 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       });
     });
-
-    aiMessagesEl.querySelectorAll(".btn-chat-brief").forEach(btn => {
-      btn.addEventListener("click", () => {
-        sendUserChatMessage(
-          "Resume tu respuesta anterior de forma breve y directa (2 a 3 párrafos claros con la cita bíblica principal, manteniendo el rigor sin especulación).",
-          "brief"
-        );
-      });
-    });
-
-    aiMessagesEl.querySelectorAll(".btn-chat-deep").forEach(btn => {
-      btn.addEventListener("click", () => {
-        sendUserChatMessage(
-          "Profundiza en tu respuesta anterior con exégesis completa, contexto histórico-literario, niveles de certeza (Nivel 1 a Nivel 4) y fuentes académicas.",
-          "deep"
-        );
-      });
-    });
   }
 
-  function formatChatMarkdownWithCitations(text) {
+  function formatChatMarkdownWithCitations(text, includeCitationChips = true) {
     let html = (text || "")
       .replace(/\r\n/g, "\n")
       .replace(/&/g, "&amp;")
@@ -3744,12 +3719,14 @@ document.addEventListener("DOMContentLoaded", () => {
       .replace(/\n/g, "<br>");
 
     // Detectar y validar canónicamente referencias bíblicas antes de añadir chips clicables
-    const validCites = window.TheologicalKnowledgeEngine
-      ? window.TheologicalKnowledgeEngine.auditCitationsInText(text || "").validReferences
-      : [];
-    if (validCites.length > 0) {
-      const chips = validCites.map(c => `<button class="chat-cite-chip" data-cite="${c}">📖 ${c}</button>`).join("");
-      html += `<div style="margin-top:8px;">${chips}</div>`;
+    if (includeCitationChips) {
+      const validCites = window.TheologicalKnowledgeEngine
+        ? window.TheologicalKnowledgeEngine.auditCitationsInText(text || "").validReferences
+        : [];
+      if (validCites.length > 0) {
+        const chips = validCites.map(c => `<button class="chat-cite-chip" data-cite="${c}">📖 ${c}</button>`).join("");
+        html += `<div style="margin-top:8px;">${chips}</div>`;
+      }
     }
     return html;
   }
@@ -3901,9 +3878,12 @@ document.addEventListener("DOMContentLoaded", () => {
     return `BibleVerse - ${safeTopic}.pdf`;
   }
 
+  let isChatSending = false;
+
   async function sendUserChatMessage(text, overrideDepth = null) {
     const clean = (text || "").trim();
-    if (!clean) return;
+    if (!clean || isChatSending) return;
+    isChatSending = true;
     const prevHistory = state.chatMessages.slice();
     const needsAiTopic = !prevHistory.some(m => m.inferredTopic && m.inferredTopic.trim()) &&
       !matchLocalChatDictionaryTopic(prevHistory.filter(m => m.isUser).map(m => m.text).concat(clean).join(" "));
@@ -3918,25 +3898,29 @@ document.addEventListener("DOMContentLoaded", () => {
     renderChatMessages();
     const msgIdx = state.chatMessages.length - 1;
 
-    const reply = await askBibleChatAssistant(state.chatMessages.slice(0, -2), clean, partialText => {
-      const visiblePartial = stripChatTopicTagForDisplay(partialText);
-      state.chatMessages[msgIdx] = { isUser: false, text: visiblePartial, studyMode: activeStudyMode };
-      const bodyEl = aiMessagesEl?.querySelector(`.chat-msg-bubble[data-msg-idx="${msgIdx}"] .chat-msg-body`);
-      if (bodyEl) {
-        bodyEl.innerHTML = formatChatMarkdownWithCitations(visiblePartial);
-        if (aiMessagesEl) aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
-      }
-    }, needsAiTopic, activeStudyMode, effectivePrefDepth);
-    const inferredTopic = extractChatAiTopicTag(reply);
-    const visibleFinal = stripChatTopicTagForDisplay(reply);
-    state.chatMessages[msgIdx] = {
-      isUser: false,
-      text: visibleFinal,
-      inferredTopic: inferredTopic || null,
-      studyMode: activeStudyMode
-    };
-    localStorage.setItem("bv_chat_history", JSON.stringify(state.chatMessages.slice(-24)));
-    renderChatMessages();
+    try {
+      const reply = await askBibleChatAssistant(state.chatMessages.slice(0, -2), clean, partialText => {
+        const visiblePartial = stripChatTopicTagForDisplay(partialText);
+        state.chatMessages[msgIdx] = { isUser: false, text: visiblePartial, studyMode: activeStudyMode };
+        const bodyEl = aiMessagesEl?.querySelector(`.chat-msg-bubble[data-msg-idx="${msgIdx}"] .chat-msg-body`);
+        if (bodyEl) {
+          bodyEl.innerHTML = formatChatMarkdownWithCitations(visiblePartial, false);
+          if (aiMessagesEl) aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
+        }
+      }, needsAiTopic, activeStudyMode, effectivePrefDepth);
+      const inferredTopic = extractChatAiTopicTag(reply);
+      const visibleFinal = stripChatTopicTagForDisplay(reply);
+      state.chatMessages[msgIdx] = {
+        isUser: false,
+        text: visibleFinal,
+        inferredTopic: inferredTopic || null,
+        studyMode: activeStudyMode
+      };
+      localStorage.setItem("bv_chat_history", JSON.stringify(state.chatMessages.slice(-24)));
+      renderChatMessages();
+    } finally {
+      isChatSending = false;
+    }
   }
 
   document.getElementById("btn-open-ai")?.addEventListener("click", () => {

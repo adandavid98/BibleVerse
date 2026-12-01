@@ -259,6 +259,8 @@ class TheologicalChatbotRigorousTest {
         assertTrue(pBrief.contains("MODO BREVE Y DIRECTO"))
         assertTrue(pAuto.contains("PROFUNDIDAD ADAPTATIVA"))
         assertTrue(pDeep.contains("desplegando el análisis completo"))
+        assertTrue(pAuto.contains("PÁRRAFO INTRODUCTORIO OBLIGATORIO"))
+        assertTrue(pDeep.contains("TÍTULOS PERSONALIZADOS Y SUBTEMAS ILUMINADORES"))
     }
 
     @Test

@@ -877,6 +877,61 @@ async function cascadeTextReveal(fullText, onChunk) {
   return clean;
 }
 
+async function readGeminiSseStream(body, onChunk) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let accumulated = "";
+  let displayedLen = 0;
+  let streamDone = false;
+
+  const pacerPromise = onChunk ? (async () => {
+    while (!streamDone || displayedLen < accumulated.length) {
+      const targetLen = accumulated.length;
+      if (displayedLen < targetLen) {
+        const remaining = targetLen - displayedLen;
+        const step = remaining > 400 ? 14 : remaining > 200 ? 9 : remaining > 80 ? 5 : remaining > 25 ? 3 : 2;
+        displayedLen = Math.min(targetLen, displayedLen + step);
+        onChunk(accumulated.slice(0, displayedLen));
+        await new Promise(r => setTimeout(r, 16));
+      } else {
+        await new Promise(r => setTimeout(r, 18));
+      }
+    }
+  })() : Promise.resolve();
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const jsonStr = trimmed.slice(5).trim();
+        if (!jsonStr || jsonStr === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(jsonStr);
+          const parts = parsed?.candidates?.[0]?.content?.parts || [];
+          for (const part of parts) {
+            if (part && !part.thought && part.text) {
+              accumulated += part.text;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+  } finally {
+    streamDone = true;
+    await pacerPromise;
+  }
+
+  return accumulated.trim();
+}
+
 async function streamGeminiDirect(directKey, contents, generationConfig, onChunk, systemInstruction = null) {
   if (!directKey) return null;
   for (const model of GEMINI_MODELS) {
@@ -898,38 +953,9 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
       });
       if (!resp.ok || !resp.body) continue;
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buffer = "";
-      let accumulated = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const jsonStr = trimmed.slice(5).trim();
-          if (!jsonStr || jsonStr === "[DONE]") continue;
-          try {
-            const parsed = JSON.parse(jsonStr);
-            const parts = parsed?.candidates?.[0]?.content?.parts || [];
-            for (const part of parts) {
-              if (part && !part.thought && part.text) {
-                accumulated += part.text;
-                if (onChunk) onChunk(accumulated);
-              }
-            }
-          } catch (_) {}
-        }
-      }
-
-      if (accumulated.trim().length > 20) {
-        return accumulated.trim();
+      const fullText = await readGeminiSseStream(resp.body, onChunk);
+      if (fullText.length > 20) {
+        return fullText;
       }
     } catch (e) {
       // Continúa al siguiente modelo o fallback
@@ -1013,12 +1039,13 @@ async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, r
 
   const modeLabel = engine ? engine.getStudyMode(studyMode).title : "Investigación Doctrinal";
   const enrichedUserTurn = ragContext
-    ? `${ragContext}\n\nCONSULTA DEL USUARIO (Modo activo: ${modeLabel}):\n${userMessage}`
+    ? `${ragContext}\n\nCONSULTA DEL USUARIO (Enfoque: ${modeLabel}):\n${userMessage}`
     : userMessage;
 
   const contents = [];
   const recent = (chatHistory || []).slice(-6);
   for (const msg of recent) {
+    if (contents.length === 0 && !msg.isUser) continue; // Evitar iniciar contents con rol model
     contents.push({
       role: msg.isUser ? "user" : "model",
       parts: [{ text: msg.text }]
@@ -1053,22 +1080,29 @@ async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, r
     if (streamed) return finalizeWithAudit(streamed);
   }
 
-  // 2. Intentar endpoint serverless de Vercel (/api/gemini) con cascada inmediata
+  // 2. Intentar endpoint serverless de Vercel (/api/gemini) con streaming SSE y fallback JSON
   try {
     const vResp = await fetch("/api/gemini", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        stream: true,
         contents,
         systemInstruction: systemPrompt,
         generationConfig: { temperature: 0.2, maxOutputTokens: 4096 }
       })
     });
     if (vResp.ok) {
-      const vJson = await vResp.json();
-      if (vJson?.text && vJson.text.trim().length > 20) {
-        const audited = finalizeWithAudit(vJson.text.trim());
-        return await cascadeTextReveal(audited, onChunk);
+      const cType = (vResp.headers.get("content-type") || "").toLowerCase();
+      if (cType.includes("text/event-stream") && vResp.body) {
+        const streamedProxy = await readGeminiSseStream(vResp.body, onChunk);
+        if (streamedProxy.length > 20) return finalizeWithAudit(streamedProxy);
+      } else {
+        const vJson = await vResp.json();
+        if (vJson?.text && vJson.text.trim().length > 20) {
+          const audited = finalizeWithAudit(vJson.text.trim());
+          return await cascadeTextReveal(audited, onChunk);
+        }
       }
     }
   } catch (e) {

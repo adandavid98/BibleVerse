@@ -136,6 +136,9 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     private val _isChatLoading = MutableStateFlow(false)
     val isChatLoading: StateFlow<Boolean> = _isChatLoading.asStateFlow()
 
+    private val _streamingChatMessageId = MutableStateFlow<String?>(null)
+    val streamingChatMessageId: StateFlow<String?> = _streamingChatMessageId.asStateFlow()
+
     private val _chatStudyMode = MutableStateFlow(TheologicalStudyMode.DOCTRINAL)
     val chatStudyMode: StateFlow<TheologicalStudyMode> = _chatStudyMode.asStateFlow()
 
@@ -993,7 +996,7 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendBibleChatMessage(question: String, overrideDepth: ResponseDepthPreference? = null) {
         val text = question.trim()
-        if (text.isBlank() || _isChatLoading.value) return
+        if (text.isBlank() || _isChatLoading.value || _streamingChatMessageId.value != null) return
 
         val activeMode = _chatStudyMode.value
         val activeDepthPref = overrideDepth ?: _chatDepthPreference.value
@@ -1003,6 +1006,7 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         _isChatLoading.value = true
 
         val assistantMessageId = java.util.UUID.randomUUID().toString()
+        _streamingChatMessageId.value = assistantMessageId
         val initialAssistantMessage = ChatMessage(
             id = assistantMessageId,
             text = "",
@@ -1022,12 +1026,12 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                     val targetLen = synchronized(fullTargetText) { fullTargetText.length }
                     if (displayedText.length < targetLen) {
                         val remaining = targetLen - displayedText.length
-                        // Dynamically catch up if incoming chunk is large, while keeping motion silky smooth
+                        // Balanced catch-up so both SSE chunks and fallback responses cascade smoothly
                         val step = when {
-                            remaining > 250 -> 24
-                            remaining > 120 -> 14
-                            remaining > 60 -> 8
-                            remaining > 20 -> 4
+                            remaining > 400 -> 14
+                            remaining > 200 -> 9
+                            remaining > 80 -> 5
+                            remaining > 25 -> 3
                             else -> 2
                         }
                         val nextLen = (displayedText.length + step).coerceAtMost(targetLen)
@@ -1038,29 +1042,24 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
                         val rawDisplayed = displayedText.toString()
                         val currentText = GeminiBibleChatService.stripTopicTagForDisplay(rawDisplayed)
-                        val suggestedRef = GeminiBibleChatService.extractFirstBibleReference(currentText)
 
                         _isChatLoading.value = false
 
                         if (!assistantAdded) {
                             assistantAdded = true
                             _chatMessages.value = _chatMessages.value + initialAssistantMessage.copy(
-                                text = currentText,
-                                suggestedVerseReference = suggestedRef
+                                text = currentText
                             )
                         } else {
                             _chatMessages.value = _chatMessages.value.map { msg ->
                                 if (msg.id == assistantMessageId) {
-                                    msg.copy(
-                                        text = currentText,
-                                        suggestedVerseReference = suggestedRef
-                                    )
+                                    msg.copy(text = currentText)
                                 } else {
                                     msg
                                 }
                             }
                         }
-                        kotlinx.coroutines.delay(18) // ~55 fps natural progressive typing
+                        kotlinx.coroutines.delay(16) // ~60 fps natural progressive cascade
                     } else {
                         kotlinx.coroutines.delay(20)
                     }
@@ -1105,6 +1104,7 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                 val strippedFinal = GeminiBibleChatService.stripTopicTagForDisplay(rawFinal)
                 val finalCleanText = TheologicalKnowledgeEngine.appendCitationAuditWarningIfNeeded(strippedFinal)
                 val finalTopic = streamedResult?.inferredTopic ?: GeminiBibleChatService.extractAiTopicTag(rawFinal)
+                val effectiveMode = streamedResult?.studyMode ?: activeMode
                 if (finalCleanText.isNotBlank()) {
                     val finalRef = GeminiBibleChatService.extractFirstBibleReference(finalCleanText)
                     _chatMessages.value = _chatMessages.value.map { msg ->
@@ -1113,13 +1113,14 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                                 text = finalCleanText,
                                 suggestedVerseReference = finalRef,
                                 inferredTopic = finalTopic ?: msg.inferredTopic,
-                                studyMode = activeMode
+                                studyMode = effectiveMode
                             )
                         } else {
                             msg
                         }
                     }
                 }
+                _streamingChatMessageId.value = null
                 _isChatLoading.value = false
             }
         }

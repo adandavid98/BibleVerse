@@ -51,9 +51,7 @@ import com.example.R
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.bible.ChatMessage
-import com.example.data.bible.ResponseDepthPreference
 import com.example.data.bible.TheologicalKnowledgeEngine
-import com.example.data.bible.TheologicalStudyMode
 import com.example.export.ExportManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,17 +62,14 @@ import kotlinx.coroutines.withContext
 fun BibleChatDialog(
     chatMessages: List<ChatMessage>,
     isLoading: Boolean,
+    streamingMessageId: String? = null,
     onSendMessage: (String) -> Unit,
     onClearChat: () -> Unit,
     onDismiss: () -> Unit,
     onNavigateToVerse: ((String) -> Unit)? = null,
-    onAddSuggestedVerse: ((String) -> Unit)? = null,
-    selectedMode: TheologicalStudyMode = TheologicalStudyMode.DOCTRINAL,
-    onSelectMode: (TheologicalStudyMode) -> Unit = {},
-    selectedDepth: ResponseDepthPreference = ResponseDepthPreference.AUTO,
-    onSelectDepth: (ResponseDepthPreference) -> Unit = {},
-    onQuickFollowUp: ((String, ResponseDepthPreference) -> Unit)? = null
+    onAddSuggestedVerse: ((String) -> Unit)? = null
 ) {
+    val isBusy = isLoading || streamingMessageId != null
     var inputText by remember { mutableStateOf("") }
     var isExportingPdf by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -118,9 +113,9 @@ fun BibleChatDialog(
         )
     }
 
-    LaunchedEffect(chatMessages.size, chatMessages.lastOrNull()?.text?.length, isLoading) {
+    LaunchedEffect(chatMessages.size, chatMessages.lastOrNull()?.text?.length, isLoading, streamingMessageId) {
         if (chatMessages.isNotEmpty()) {
-            listState.scrollToItem(chatMessages.size - 1)
+            listState.scrollToItem(chatMessages.size - 1, scrollOffset = 100_000)
         }
     }
 
@@ -337,7 +332,8 @@ fun BibleChatDialog(
 
                             quickTopics.take(3).forEach { topic ->
                                 OutlinedButton(
-                                    onClick = { onSendMessage(topic) },
+                                    onClick = { if (!isBusy) onSendMessage(topic) },
+                                    enabled = !isBusy,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(vertical = 4.dp),
@@ -364,18 +360,9 @@ fun BibleChatDialog(
                             items(chatMessages, key = { it.id }) { message ->
                                 ChatMessageBubble(
                                     message = message,
-                                    isLoading = isLoading,
+                                    isStreaming = (message.id == streamingMessageId),
                                     onCopy = { clipboardManager.setText(AnnotatedString(message.text.replace("*", "").replace("#", ""))) },
-                                    onNavigateToVerse = onNavigateToVerse ?: onAddSuggestedVerse,
-                                    onQuickFollowUp = { followPrompt, depth ->
-                                        if (!isLoading) {
-                                            if (onQuickFollowUp != null) {
-                                                onQuickFollowUp(followPrompt, depth)
-                                            } else {
-                                                onSendMessage(followPrompt)
-                                            }
-                                        }
-                                    }
+                                    onNavigateToVerse = onNavigateToVerse ?: onAddSuggestedVerse
                                 )
                             }
 
@@ -427,10 +414,11 @@ fun BibleChatDialog(
                         items(quickTopics) { topic ->
                             SuggestionChip(
                                 onClick = {
-                                    if (!isLoading) {
+                                    if (!isBusy) {
                                         onSendMessage(topic)
                                     }
                                 },
+                                enabled = !isBusy,
                                 label = {
                                     Text(
                                         topic,
@@ -522,20 +510,20 @@ fun BibleChatDialog(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    val canSend = (voiceInputState.isRecording || inputText.isNotBlank()) && !isLoading
+                    val canSend = (voiceInputState.isRecording || inputText.isNotBlank()) && !isBusy
                     IconButton(
                         onClick = {
                             if (voiceInputState.isRecording) {
                                 val recorded = voiceInputState.stopListening()
                                 val combined = if (inputText.isBlank()) recorded else "$inputText $recorded"
                                 val trimmed = combined.trim()
-                                if (trimmed.isNotBlank() && !isLoading) {
+                                if (trimmed.isNotBlank() && !isBusy) {
                                     onSendMessage(trimmed)
                                     inputText = ""
                                 }
                             } else {
                                 val text = inputText.trim()
-                                if (text.isNotBlank() && !isLoading) {
+                                if (text.isNotBlank() && !isBusy) {
                                     onSendMessage(text)
                                     inputText = ""
                                 }
@@ -572,11 +560,10 @@ fun BibleChatDialog(
 @Composable
 fun ChatMessageBubble(
     message: ChatMessage,
-    isLoading: Boolean = false,
+    isStreaming: Boolean = false,
     onCopy: () -> Unit,
     onNavigateToVerse: ((String) -> Unit)? = null,
-    onAddVerse: ((String) -> Unit)? = null,
-    onQuickFollowUp: ((String, ResponseDepthPreference) -> Unit)? = null
+    onAddVerse: ((String) -> Unit)? = null
 ) {
     val isUser = message.isUser
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -622,7 +609,7 @@ fun ChatMessageBubble(
                 )
             }
 
-            if (!isUser) {
+            if (!isUser && !isStreaming) {
                 val onVerseClick = onNavigateToVerse ?: onAddVerse
                 val validCitations = remember(cleanText, message.suggestedVerseReference) {
                     val audited = TheologicalKnowledgeEngine.auditCitationsInText(cleanText).validReferences
@@ -649,25 +636,6 @@ fun ChatMessageBubble(
                     }
 
                     if (validCitations.isNotEmpty() && onVerseClick != null) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            items(validCitations) { cite ->
-                                    SuggestionChip(
-                                        onClick = { onVerseClick(cite) },
-                                        label = {
-                                            Text(
-                                                text = "📖 $cite",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 13.sp)
-                                            )
-                                        },
-                                        modifier = Modifier.height(30.dp)
-                                    )
-                            }
-                        }
-                    } else if (validCitations.isNotEmpty() && onVerseClick != null) {
                         Spacer(modifier = Modifier.width(6.dp))
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -97,6 +97,7 @@ fun HomeScreen(
     val showBibleChatDialog by viewModel.showBibleChatDialog.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val isChatLoading by viewModel.isChatLoading.collectAsStateWithLifecycle()
+    val streamingChatMessageId by viewModel.streamingChatMessageId.collectAsStateWithLifecycle()
     val isGeneratingContext by viewModel.isGeneratingContext.collectAsStateWithLifecycle()
     val readerUiState by readerViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -437,6 +438,7 @@ fun HomeScreen(
         BibleChatDialog(
             chatMessages = chatMessages,
             isLoading = isChatLoading,
+            streamingMessageId = streamingChatMessageId,
             onSendMessage = { question ->
                 viewModel.sendBibleChatMessage(question)
             },

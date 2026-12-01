@@ -24,7 +24,7 @@ export default async function handler(req, res) {
     });
   }
 
-  const { contents, systemInstruction, generationConfig } = req.body || {};
+  const { contents, systemInstruction, generationConfig, stream } = req.body || {};
   if (!contents) {
     return res.status(400).json({ error: 'Cuerpo de petición incompleto (requiere contents).' });
   }
@@ -34,34 +34,26 @@ export default async function handler(req, res) {
     'gemini-3.1-flash-lite-preview',
     'gemini-flash-latest',
     'gemini-flash-lite-latest',
-    'gemini-3.1-flash-lite',
-    'gemini-3.6-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-3.5-flash'
+    'gemini-2.5-flash-lite'
   ];
 
   let lastError = null;
 
   for (const model of models) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-      const effectiveConfig = Object.assign(
-        { temperature: 0.2, maxOutputTokens: 4096 },
-        generationConfig || {}
-      );
+      const endpoint = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:${endpoint}&key=${apiKey}`.replace('generateContent&', 'generateContent?');
+      const modelGenCfg = Object.assign({}, generationConfig || { temperature: 0.4, maxOutputTokens: 900 });
       if (model.includes('gemini-3-flash')) {
-        effectiveConfig.thinkingConfig = { thinkingBudget: 0 };
+        modelGenCfg.thinkingConfig = { thinkingBudget: 0 };
       }
-
       const payload = {
         contents,
-        generationConfig: effectiveConfig
+        generationConfig: modelGenCfg
       };
 
       if (systemInstruction) {
-        payload.systemInstruction = typeof systemInstruction === 'string'
-          ? { parts: [{ text: systemInstruction }] }
-          : systemInstruction;
+        payload.systemInstruction = { parts: [{ text: systemInstruction }] };
       }
 
       const response = await fetch(url, {
@@ -71,12 +63,20 @@ export default async function handler(req, res) {
       });
 
       if (response.ok) {
+        if (stream && response.body) {
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(decoder.decode(value, { stream: true }));
+          }
+          return res.end();
+        }
         const data = await response.json();
-        const parts = data?.candidates?.[0]?.content?.parts || [];
-        const text = parts
-          .filter(p => p && !p.thought && typeof p.text === 'string')
-          .map(p => p.text)
-          .join('');
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (text && text.trim().length > 0) {
           return res.status(200).json({
             text: text.trim(),

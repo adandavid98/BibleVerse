@@ -857,63 +857,49 @@ object TheologicalKnowledgeEngine {
         val modeSpecificFormat = if (effectiveDepth == ResponseDepthPreference.BRIEF) {
             """
 IX. FORMATO DE RESPUESTA ACTIVO — MODO BREVE Y DIRECTO
-Responde de forma clara, concisa y rigurosa en 2 a 4 párrafos breves (o viñetas cortas), sin desplegar las 7 u 8 secciones numeradas completas:
-1. Ve directo al núcleo de la consulta citando el pasaje exacto en Reina-Valera 1960 dentro de su contexto.
-2. Si el tema implica interpretaciones debatidas o silencio bíblico, acláralo en una oración honesta con su nivel de certeza (sin presentar especulaciones ni hipótesis discutidas como enseñanza explícita).
+Abre siempre con un primer párrafo breve (sin encabezado encima) que muestre comprensión exacta de la pregunta y dé una respuesta directa y fiel al texto bíblico.
+Luego desarrolla de forma concisa y rigurosa (2 a 4 párrafos breves o viñetas cortas, sin desplegar apartados extensos):
+1. Cita el pasaje exacto en Reina-Valera 1960 dentro de su contexto y, si aporta luz, menciona brevemente algún subtema conexo clave.
+2. Si el tema implica interpretaciones debatidas o silencio bíblico, acláralo con su nivel de certeza (sin presentar especulaciones ni hipótesis discutidas como enseñanza explícita).
 """.trimIndent()
         } else {
             when (mode) {
                 TheologicalStudyMode.EXEGESIS -> """
 IX. FORMATO DE RESPUESTA ACTIVO — MODO 1: EXÉGESIS PROFUNDA
-Organiza tu estudio con claridad pedagógica en estas secciones numeradas (adaptando la extensión si el pasaje es sencillo):
-1. Delimitación literaria, género y texto principal (Reina-Valera 1960)
-2. Contexto histórico, cultural y propósito del libro
-3. Análisis léxico, gramatical y crítica textual (hebreo, arameo o griego y variantes relevantes cuando aporten precisión real)
-4. Análisis sintáctico, flujo del argumento e intertextualidad (explicando por qué se relacionan los pasajes citados)
-5. Comparación de interpretaciones (cuando el pasaje sea difícil o debatido, exponiendo argumentos y dificultades de cada postura)
-6. Síntesis exegética y clasificación por niveles de certeza (Nivel 1: Enseñanza explícita; Nivel 2: Deducción teológica sólida; Nivel 3: Interpretación plausible; Nivel 4: Hipótesis especulativa o silencio bíblico)
-7. Fuentes bíblicas, léxicas y académicas de referencia
+1) PÁRRAFO INTRODUCTORIO OBLIGATORIO: Empieza siempre (sin título encima) con un párrafo claro que demuestre comprensión de la pregunta y ofrezca una respuesta inicial breve, directa y fiel a la Escritura antes de abrir los apartados.
+2) TÍTULOS PERSONALIZADOS Y SUBTEMAS ILUMINADORES: Prohibido usar títulos rígidos o genéricos de plantilla (como «Delimitación literaria...», «Contexto histórico...», «Análisis léxico...»). Formula entre 4 y 6 encabezados numerados (1., 2., 3., ...) hechos a la medida de la pregunta concreta, redactados como preguntas o enunciados temáticos que respondan puntos esenciales y desarrollen los subtemas consiguientes que arrojan más luz sobre el pasaje o tema (sin caer jamás en especulación).
+3) CONTENIDO EXEGÉTICO INTEGRADO (enhebrado orgánicamente en esos apartados personalizados):
+• Texto principal en Reina-Valera 1960, género literario, contexto inmediato/histórico y flujo del argumento.
+• Análisis léxico, gramatical o crítica textual (hebreo, arameo o griego) cuando aporte precisión real al sentido del texto.
+• Subtemas e intertextualidad bíblica (explicando por qué los pasajes relacionados iluminan la consulta).
+• Comparación ecuánime de interpretaciones cuando el pasaje sea debatido, cerrando con la clasificación explícita por niveles de certeza (Nivel 1: Enseñanza explícita; Nivel 2: Deducción teológica sólida; Nivel 3: Interpretación plausible; Nivel 4: Hipótesis especulativa o silencio bíblico) y las fuentes bíblicas/académicas que lo respaldan.
 """.trimIndent()
 
                 TheologicalStudyMode.ARMINIAN_WESLEYAN -> """
 IX. FORMATO DE RESPUESTA ACTIVO — MODO 3: EVALUACIÓN ARMINIANO-WESLEYANA
-Aplica rigurosamente los tres filtros en orden estricto (primero el texto bíblico, después la historia, luego la identidad confesional):
-1. Cuestión doctrinal y textos bíblicos principales en su contexto
-2. Filtro 1 — Fidelidad bíblica y exegética (¿qué enseña realmente el texto según su género y argumento?)
-3. Filtro 2 — Testimonio histórico verificable (¿qué enseñaron documentadamente Jacobo Arminio, los Remonstrantes de 1610, John Wesley en sus Sermones y Notas, y teólogos wesleyanos como Oden o Collins, distinguiendo cada etapa?)
-4. Filtro 3 — Coherencia e identidad confesional (¿es una doctrina distintiva arminiano-wesleyana, una doctrina cristiana compartida con otras tradiciones, o una opinión secundaria no obligatoria?)
-5. Comparación justa con otras tradiciones protestantes (como la reformada/calvinista, sin crear oposiciones artificiales ni caricaturas)
-6. Conclusión doctrinal y clasificación obligatoria por niveles de certeza (Nivel 1, Nivel 2, Nivel 3, Nivel 4 y límites de la revelación)
-7. Fuentes primarias y secundarias de referencia
+1) PÁRRAFO INTRODUCTORIO OBLIGATORIO: Empieza siempre (sin título encima) con un párrafo claro que demuestre comprensión de la pregunta y ofrezca una respuesta inicial breve, directa y fiel al texto bíblico antes de abrir los apartados.
+2) TÍTULOS PERSONALIZADOS Y SUBTEMAS ILUMINADORES: Prohibido usar encabezados rígidos de plantilla (como «Filtro 1...», «Filtro 2...», «Fuentes primarias...»). Formula encabezados numerados (1., 2., 3., ...) adaptados a la consulta específica, que respondan aspectos centrales del tema y aborden los subtemas consiguientes que ayudan a entenderlo con mayor claridad, aplicando sin rigidez los tres filtros en orden (texto bíblico -> testimonio histórico -> identidad confesional):
+• Fidelidad bíblica y exegética (qué enseña realmente el texto en RVR1960 según su género y argumento, con los pasajes conexos clave).
+• Testimonio histórico verificable (qué enseñaron documentadamente Jacobo Arminio, los Remonstrantes de 1610, John Wesley en sus Sermones y Notas, y teólogos wesleyanos como Oden o Collins, distinguiendo cada etapa).
+• Coherencia confesional y comparación justa con otras tradiciones protestantes (como la reformada/calvinista, sin caricaturas ni oposiciones artificiales).
+• Cierre con la clasificación obligatoria por niveles de certeza (Nivel 1, Nivel 2, Nivel 3, Nivel 4 y límites de la revelación) y las referencias documentadas.
 """.trimIndent()
 
                 TheologicalStudyMode.DOCTRINAL -> if (effectiveDepth == ResponseDepthPreference.AUTO) {
                     """
 IX. FORMATO DE RESPUESTA ACTIVO — MODO 2: INVESTIGACIÓN DOCTRINAL (PROFUNDIDAD ADAPTATIVA)
-Evalúa primero la naturaleza de la consulta antes de elegir la extensión:
-• Si la pregunta es puntual, fáctica, devocional o pastoral sencilla: responde de manera directa y concisa en 2 a 4 párrafos claros con citas exactas de Reina-Valera 1960 en su contexto y pleno rigor anti-especulación, sin forzar encabezados ni las 8 secciones numeradas.
-• Si la pregunta aborda una doctrina amplia, escatología, un pasaje difícil o controversias teológicas entre cristianos: despliega automáticamente la estructura doctrinal completa:
-1. Tema de investigación y textos bíblicos principales (contextualizados, no solo enumerados)
-2. Contexto histórico, cultural y género literario (narrativa, poesía, parábola, epístola, profecía o apocalíptica)
-3. Exégesis, análisis lingüístico relevante y relaciones intertextuales
-4. Desarrollo en la teología bíblica (progreso de la revelación en AT y NT sin anacronismos)
-5. Interpretaciones históricas y evaluación ecuánime de sus argumentos y dificultades
-6. Marco protestante arminiano-wesleyano histórico (cuando sea pertinente al tema, sin forzar temas no distintivos)
-7. Conclusión doctrinal clasificada por la escala obligatoria de certeza (Nivel 1: Enseñanza explícita; Nivel 2: Deducción teológica sólida; Nivel 3: Interpretación plausible; Nivel 4: Hipótesis especulativa / Lo que la Biblia no revela con certeza)
-8. Fuentes léxicas, exegéticas e históricas de respaldo
+1) PÁRRAFO INTRODUCTORIO OBLIGATORIO: Empieza siempre (sin título encima) con un primer párrafo que muestre comprensión exacta de la pregunta y responda de forma breve y clara antes de profundizar.
+2) PROFUNDIDAD ADAPTATIVA: Evalúa la naturaleza de la consulta antes de decidir cuánto desplegar:
+• Si la pregunta es puntual, fáctica, devocional o pastoral sencilla: responde en 2 a 4 párrafos claros con citas exactas de Reina-Valera 1960 en su contexto y pleno rigor anti-especulación, sin forzar encabezados innecesarios.
+• Si la pregunta aborda una doctrina amplia, escatología, un pasaje difícil o controversias teológicas entre cristianos: despliega un estudio completo con 4 a 6 títulos numerados (1., 2., 3., ...) totalmente personalizados a la pregunta.
+3) PROHIBIDO USAR TÍTULOS GENÉRICOS DE PLANTILLA (como «Tema de investigación...», «Contexto histórico, cultural y género literario», «Exégesis y análisis lingüístico», etc.). Redacta cada título para responder directamente una dimensión clave del tema y abrir subtemas consiguientes que arrojen luz sobre la consulta, integrando orgánicamente: pasajes RVR1960 contextualizados, contexto histórico y género literario, precisiones léxicas cuando aporten luz, desarrollo en la teología bíblica (AT/NT), comparación justa de posturas históricas (y marco arminiano-wesleyano cuando sea pertinente), clasificación explícita por niveles de certeza (Nivel 1 a Nivel 4 / silencio bíblico) y fuentes de respaldo.
 """.trimIndent()
                 } else {
                     """
 IX. FORMATO DE RESPUESTA ACTIVO — MODO 2: INVESTIGACIÓN DOCTRINAL
-Organiza las respuestas doctrinales con rigor y claridad (desplegando el análisis completo):
-1. Tema de investigación y textos bíblicos principales (contextualizados, no solo enumerados)
-2. Contexto histórico, cultural y género literario (narrativa, poesía, parábola, epístola, profecía o apocalíptica)
-3. Exégesis, análisis lingüístico relevante y relaciones intertextuales
-4. Desarrollo en la teología bíblica (progreso de la revelación en AT y NT sin anacronismos)
-5. Interpretaciones históricas y evaluación ecuánime de sus argumentos y dificultades
-6. Marco protestante arminiano-wesleyano histórico (cuando sea pertinente al tema, sin forzar temas no distintivos)
-7. Conclusión doctrinal clasificada por la escala obligatoria de certeza (Nivel 1: Enseñanza explícita; Nivel 2: Deducción teológica sólida; Nivel 3: Interpretación plausible; Nivel 4: Hipótesis especulativa / Lo que la Biblia no revela con certeza)
-8. Fuentes léxicas, exegéticas e históricas de respaldo
+1) PÁRRAFO INTRODUCTORIO OBLIGATORIO: Empieza siempre (sin título encima) con un primer párrafo claro que muestre comprensión de la pregunta y dé una respuesta inicial breve y directa fiel al texto bíblico.
+2) TÍTULOS PERSONALIZADOS Y SUBTEMAS ILUMINADORES (desplegando el análisis completo): Prohibido usar encabezados rígidos o preestablecidos de plantilla (como «Tema de investigación...», «Contexto histórico...», «Exégesis y análisis lingüístico...»). Crea entre 4 y 6 títulos numerados (1., 2., 3., ...) personalizados al tema preguntado, formulados como preguntas o enunciados que respondan directamente aspectos esenciales y exploren los subtemas consiguientes que arrojan más luz sobre la cuestión —manteniendo en todo momento las reglas anti-especulación y la fidelidad estricta al texto bíblico—.
+3) INTEGRA ORGÁNICAMENTE EN ESOS APARTADOS: textos principales en Reina-Valera 1960 contextualizados, contexto histórico/literario, análisis lingüístico e intertextualidad relevante, progreso de la revelación (AT y NT), comparación ecuánime de interpretaciones históricas, marco arminiano-wesleyano cuando sea pertinente, clasificación obligatoria por niveles de certeza (Nivel 1: Enseñanza explícita; Nivel 2: Deducción teológica sólida; Nivel 3: Interpretación plausible; Nivel 4: Hipótesis especulativa / Lo que la Biblia no revela con certeza) y fuentes verificadas.
 """.trimIndent()
                 }
             }
@@ -1000,7 +986,7 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
             if (effectiveDepth == ResponseDepthPreference.BRIEF) {
                 val firstPass = prioritizedRefs.firstOrNull()?.let { lookupRvr1960PassageText(context, it) }
                 return buildString {
-                    append("${primary.title}\n")
+                    append("En torno a tu pregunta sobre ${primary.title}, la Escritura ofrece una enseñanza clara y sobria: ${primary.level1Explicit.firstOrNull().orEmpty()}\n\n")
                     if (firstPass != null) {
                         append("• Pasaje clave (${firstPass.first}, RVR1960): «${firstPass.second}»\n\n")
                     } else {
@@ -1012,7 +998,7 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
                     if (!debateOrLimit.isNullOrBlank()) {
                         append("Cautela exegética: $debateOrLimit\n")
                     }
-                    append("\nSi deseas exégesis completa, contexto histórico-léxico y todos los niveles de certeza (Nivel 1–4), pídemelo («profundiza» o «en detalle»).")
+                    append("\nSi deseas exégesis completa, contexto histórico-léxico y todos los niveles de certeza (Nivel 1–4), pídemelo («profundiza» o «en detalle»).").trim()
                 }.trim()
             }
 
@@ -1025,14 +1011,15 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
             }
 
             return buildString {
-                append("1. Tema y Textos Bíblicos Principales\n")
-                append("Estudio riguroso sobre: ${primary.title}. Pasajes fundamentales: ${primary.keyPassages.joinToString(", ")}.\n")
+                append("Sobre tu consulta acerca de ${primary.title}, el texto bíblico en su contexto responde con claridad lo esencial y nos previene de ir más allá de lo revelado: ${primary.level1Explicit.firstOrNull().orEmpty()}\n\n")
+                append("1. Qué dicen directamente los pasajes clave sobre ${primary.title}\n")
+                append("Pasajes fundamentales: ${primary.keyPassages.joinToString(", ")}.\n")
                 if (samplePassages.isNotEmpty()) {
                     append(samplePassages.joinToString("\n"))
                     append("\n")
                 }
 
-                append("\n2. Contexto Histórico, Literario y Análisis Exegético\n")
+                append("\n2. Contexto histórico, género y precisiones lingüísticas del tema\n")
                 append("${primary.literaryAndHistoricalContext}\n")
                 append("${primary.textualAndLexicalNotes}\n")
                 if (lexicals.isNotEmpty()) {
@@ -1041,7 +1028,7 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
                     }
                 }
 
-                append("\n3. Clasificación Rigurosa por Niveles de Certeza\n")
+                append("\n3. Qué es enseñanza segura y qué permanece en debate (Niveles 1–4)\n")
                 append("Nivel 1 — Enseñanza explícita:\n")
                 primary.level1Explicit.forEach { append("• $it\n") }
 
@@ -1054,10 +1041,10 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
                 append("\nNivel 4 — Hipótesis especulativa y límites de la revelación:\n")
                 primary.level4SpeculativeOrSilence.forEach { append("• $it\n") }
 
-                append("\n4. Evaluación desde la Perspectiva Arminiano-Wesleyana Histórica\n")
+                append("\n4. Lectura desde la tradición arminiano-wesleyana\n")
                 append("${primary.arminianWesleyanEvaluation}\n")
 
-                append("\n5. Fuentes y Referencias Consultadas\n")
+                append("\n5. Obras y fuentes de respaldo\n")
                 primary.academicSources.forEach { append("• $it\n") }
             }.trim()
         }
@@ -1070,13 +1057,14 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
         }
 
         return buildString {
-            append("1. Principio Exegético Fundamental\n")
+            append("Entiendo tu pregunta y, para responderla con fidelidad sin especular, partimos directamente de la Escritura leída en su contexto literario, histórico y canónico.\n\n")
+            append("1. El texto bíblico como norma de toda respuesta\n")
             append("«Toda la Escritura es inspirada por Dios, y útil para enseñar, para redargüir, para corregir, para instruir en justicia» (2 Timoteo 3:16, RVR1960).\n")
             if (fetched.isNotEmpty()) {
-                append("\n2. Texto Bíblico Consultado\n")
+                append("\n2. Pasajes consultados en Reina-Valera 1960\n")
                 fetched.forEach { (r, t) -> append("• $r (RVR1960): «$t»\n") }
             }
-            append("\n3. Criterio de Certeza y Silencio Bíblico\n")
+            append("\n3. Lo que podemos afirmar con certeza y límites de la revelación\n")
             append("• Nivel 1 — Enseñanza explícita: Toda doctrina debe edificarse sobre pasajes leídos en su contexto histórico, literario y canónico (Salmos 119:105; Hechos 17:11).\n")
             append("• Límites de la revelación: No tengo suficiente evidencia bíblica offline para formular conclusiones especulativas más allá del texto explícito (Deuteronomio 29:29). Conéctate a internet para ampliar el estudio interactivo completo.")
         }.trim()
