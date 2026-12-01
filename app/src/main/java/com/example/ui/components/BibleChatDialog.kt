@@ -51,6 +51,8 @@ import com.example.R
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.bible.ChatMessage
+import com.example.data.bible.TheologicalKnowledgeEngine
+import com.example.data.bible.TheologicalStudyMode
 import com.example.export.ExportManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -65,7 +67,9 @@ fun BibleChatDialog(
     onClearChat: () -> Unit,
     onDismiss: () -> Unit,
     onNavigateToVerse: ((String) -> Unit)? = null,
-    onAddSuggestedVerse: ((String) -> Unit)? = null
+    onAddSuggestedVerse: ((String) -> Unit)? = null,
+    selectedMode: TheologicalStudyMode = TheologicalStudyMode.DOCTRINAL,
+    onSelectMode: (TheologicalStudyMode) -> Unit = {}
 ) {
     var inputText by remember { mutableStateOf("") }
     var isExportingPdf by remember { mutableStateOf(false) }
@@ -102,11 +106,11 @@ fun BibleChatDialog(
     val quickTopics = remember {
         listOf(
             "¿Qué enseña la Biblia sobre la escatología?",
+            "¿Qué significa 1 Pedro 3:18-20 en su contexto?",
+            "¿Lucas 16 enseña dos compartimentos literales del Hades?",
+            "¿Qué enseñaron Arminio y Wesley sobre la perseverancia?",
             "Explícame la doctrina de la Gracia y la Justificación",
-            "¿Quién es el Espíritu Santo y cuál es su obra?",
-            "¿Qué dice la Biblia sobre las profecías del Milenio?",
-            "¿Cuál es el significado de los pactos bíblicos?",
-            "¿Cómo enfrentar la ansiedad según las Escrituras?"
+            "¿Qué aspectos escatológicos no podemos saber con certeza?"
         )
     }
 
@@ -274,6 +278,47 @@ fun BibleChatDialog(
 
                 Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
+                // 3-Mode Theological Research Selector (Doctrinal | Exegesis | Arminian-Wesleyan)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(TheologicalStudyMode.entries) { mode ->
+                            val isSelected = selectedMode == mode
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectMode(mode) },
+                                label = {
+                                    Text(
+                                        text = mode.title,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 12.5.sp
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.height(32.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = selectedMode.subtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp, start = 2.dp)
+                    )
+                }
+
+                Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
                 // Messages list
                 Box(
                     modifier = Modifier
@@ -307,7 +352,7 @@ fun BibleChatDialog(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Haz preguntas doctrinales, escatológicas (últimos tiempos), exégesis de versículos o temas de fe cristiana.",
+                                text = "Investigación bíblica rigurosa con exégesis contextual, niveles explícitos de certeza (Nivel 1–4) y perspectivas históricas.",
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = 15.sp,
                                     lineHeight = 22.sp
@@ -603,9 +648,18 @@ fun ChatMessageBubble(
             }
 
             if (!isUser) {
+                val onVerseClick = onNavigateToVerse ?: onAddVerse
+                val validCitations = remember(cleanText, message.suggestedVerseReference) {
+                    val audited = TheologicalKnowledgeEngine.auditCitationsInText(cleanText).validReferences
+                    if (audited.isNotEmpty()) audited
+                    else listOfNotNull(message.suggestedVerseReference?.let { TheologicalKnowledgeEngine.validateReference(it) })
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, start = 4.dp)
                 ) {
                     IconButton(
                         onClick = onCopy,
@@ -619,19 +673,25 @@ fun ChatMessageBubble(
                         )
                     }
 
-                    val onVerseClick = onNavigateToVerse ?: onAddVerse
-                    if (!message.suggestedVerseReference.isNullOrBlank() && onVerseClick != null) {
+                    if (validCitations.isNotEmpty() && onVerseClick != null) {
                         Spacer(modifier = Modifier.width(6.dp))
-                        SuggestionChip(
-                            onClick = { onVerseClick(message.suggestedVerseReference) },
-                            label = {
-                                Text(
-                                    text = "📖 ${message.suggestedVerseReference}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 13.sp)
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            items(validCitations) { cite ->
+                                SuggestionChip(
+                                    onClick = { onVerseClick(cite) },
+                                    label = {
+                                        Text(
+                                            text = "📖 $cite",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 13.sp)
+                                        )
+                                    },
+                                    modifier = Modifier.height(30.dp)
                                 )
-                            },
-                            modifier = Modifier.height(30.dp)
-                        )
+                            }
+                        }
                     }
                 }
             }

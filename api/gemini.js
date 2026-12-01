@@ -30,11 +30,14 @@ export default async function handler(req, res) {
   }
 
   const models = [
+    'gemini-3-flash-preview',
+    'gemini-3.1-flash-lite-preview',
+    'gemini-flash-latest',
     'gemini-flash-lite-latest',
     'gemini-3.1-flash-lite',
-    'gemini-flash-latest',
-    'gemini-3.8-flash',
-    'gemini-2.5-flash-lite'
+    'gemini-3.6-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.5-flash'
   ];
 
   let lastError = null;
@@ -42,13 +45,23 @@ export default async function handler(req, res) {
   for (const model of models) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const effectiveConfig = Object.assign(
+        { temperature: 0.2, maxOutputTokens: 4096 },
+        generationConfig || {}
+      );
+      if (model.includes('gemini-3-flash')) {
+        effectiveConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
       const payload = {
         contents,
-        generationConfig: generationConfig || { temperature: 0.4, maxOutputTokens: 900 }
+        generationConfig: effectiveConfig
       };
 
       if (systemInstruction) {
-        payload.systemInstruction = { parts: [{ text: systemInstruction }] };
+        payload.systemInstruction = typeof systemInstruction === 'string'
+          ? { parts: [{ text: systemInstruction }] }
+          : systemInstruction;
       }
 
       const response = await fetch(url, {
@@ -59,7 +72,11 @@ export default async function handler(req, res) {
 
       if (response.ok) {
         const data = await response.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const text = parts
+          .filter(p => p && !p.thought && typeof p.text === 'string')
+          .map(p => p.text)
+          .join('');
         if (text && text.trim().length > 0) {
           return res.status(200).json({
             text: text.trim(),

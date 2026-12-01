@@ -419,6 +419,10 @@ object BibleContextEngine {
         )
     )
 
+    fun getBookProfile(bookName: String): BookTheologicalProfile? {
+        return bookProfiles[bookName.trim()]
+    }
+
     /**
      * Looks up an exact matching context from curated initial data if present.
      */

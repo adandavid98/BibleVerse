@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.bible.ChatMessage
 import com.example.data.bible.GeminiBibleChatService
+import com.example.data.bible.TheologicalKnowledgeEngine
+import com.example.data.bible.TheologicalStudyMode
 import com.example.data.bible.BibleContextEngine
 import com.example.data.bible.ContextGenerationResult
 import com.example.data.bible.ContextSource
@@ -132,6 +134,9 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isChatLoading = MutableStateFlow(false)
     val isChatLoading: StateFlow<Boolean> = _isChatLoading.asStateFlow()
+
+    private val _chatStudyMode = MutableStateFlow(TheologicalStudyMode.DOCTRINAL)
+    val chatStudyMode: StateFlow<TheologicalStudyMode> = _chatStudyMode.asStateFlow()
 
     private val _isInitialLoadPending = MutableStateFlow(true)
 
@@ -974,11 +979,16 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         _showBibleChatDialog.value = show
     }
 
+    fun setChatStudyMode(mode: TheologicalStudyMode) {
+        _chatStudyMode.value = mode
+    }
+
     fun sendBibleChatMessage(question: String) {
         val text = question.trim()
         if (text.isBlank() || _isChatLoading.value) return
 
-        val userMessage = ChatMessage(text = text, isUser = true)
+        val activeMode = _chatStudyMode.value
+        val userMessage = ChatMessage(text = text, isUser = true, studyMode = activeMode)
         val currentHistory = _chatMessages.value
         _chatMessages.value = currentHistory + userMessage
         _isChatLoading.value = true
@@ -987,7 +997,8 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         val initialAssistantMessage = ChatMessage(
             id = assistantMessageId,
             text = "",
-            isUser = false
+            isUser = false,
+            studyMode = activeMode
         )
 
         viewModelScope.launch {
@@ -1058,6 +1069,8 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                     history = currentHistory,
                     userQuestion = text,
                     requestTopicTag = needsAiTopic,
+                    studyMode = activeMode,
+                    context = getApplication(),
                     onChunk = { chunk ->
                         val cleanChunk = chunk.replace("*", "").replace("#", "")
                         synchronized(fullTargetText) {
@@ -1069,7 +1082,8 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                 if (!assistantAdded && fullTargetText.isEmpty()) {
                     val errorMessage = ChatMessage(
                         text = "Ocurrió un error al procesar la respuesta. Por favor intenta de nuevo.",
-                        isUser = false
+                        isUser = false,
+                        studyMode = activeMode
                     )
                     _chatMessages.value = _chatMessages.value + errorMessage
                 }
@@ -1078,7 +1092,8 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                 typewriterJob.join()
 
                 val rawFinal = synchronized(fullTargetText) { fullTargetText.toString().trim() }
-                val finalCleanText = GeminiBibleChatService.stripTopicTagForDisplay(rawFinal)
+                val strippedFinal = GeminiBibleChatService.stripTopicTagForDisplay(rawFinal)
+                val finalCleanText = TheologicalKnowledgeEngine.appendCitationAuditWarningIfNeeded(strippedFinal)
                 val finalTopic = streamedResult?.inferredTopic ?: GeminiBibleChatService.extractAiTopicTag(rawFinal)
                 if (finalCleanText.isNotBlank()) {
                     val finalRef = GeminiBibleChatService.extractFirstBibleReference(finalCleanText)
@@ -1087,7 +1102,8 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                             msg.copy(
                                 text = finalCleanText,
                                 suggestedVerseReference = finalRef,
-                                inferredTopic = finalTopic ?: msg.inferredTopic
+                                inferredTopic = finalTopic ?: msg.inferredTopic,
+                                studyMode = activeMode
                             )
                         } else {
                             msg

@@ -105,7 +105,8 @@ document.addEventListener("DOMContentLoaded", () => {
     audioCurrentVerseIndex: 0,
     audioSpeed: 1.0,
 
-    // Historial de Chat IA
+    // Historial de Chat IA y Modo de Investigación Teológica
+    chatStudyMode: localStorage.getItem("bv_chat_study_mode") || "doctrinal",
     chatMessages: JSON.parse(localStorage.getItem("bv_chat_history") || "[]")
   };
 
@@ -3630,13 +3631,39 @@ document.addEventListener("DOMContentLoaded", () => {
   const aiChatModal = document.getElementById("ai-chat-modal");
   const aiMessagesEl = document.getElementById("ai-chat-messages");
   const aiInput = document.getElementById("ai-chat-input");
+  const aiStudyModeDescEl = document.getElementById("ai-study-mode-desc");
+
+  function syncChatStudyModeUi() {
+    const engine = window.TheologicalKnowledgeEngine;
+    const modeObj = engine ? engine.getStudyMode(state.chatStudyMode) : {
+      id: "doctrinal",
+      title: "Investigación Doctrinal",
+      subtitle: "Teología bíblica, comparación de posturas y niveles de certeza"
+    };
+    state.chatStudyMode = modeObj.id;
+    document.querySelectorAll(".ai-mode-chip").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.mode === modeObj.id);
+    });
+    if (aiStudyModeDescEl) {
+      aiStudyModeDescEl.textContent = modeObj.subtitle;
+    }
+  }
+
+  document.querySelectorAll(".ai-mode-chip").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.chatStudyMode = btn.dataset.mode || "doctrinal";
+      localStorage.setItem("bv_chat_study_mode", state.chatStudyMode);
+      syncChatStudyModeUi();
+    });
+  });
+  syncChatStudyModeUi();
 
   function renderChatMessages() {
     if (!aiMessagesEl) return;
     if (state.chatMessages.length === 0) {
       state.chatMessages.push({
         isUser: false,
-        text: "¡Gracia y paz! Soy tu **Asistente Bíblico y Teológico**. Pregúntame sobre el contexto histórico de cualquier pasaje, doctrinas bíblicas (escatología, gracia, pactos, Espíritu Santo) o toca un tema rápido arriba."
+        text: "¡Gracia y paz! Soy tu Asistente de Investigación Bíblica y Teológica. Elige arriba un modo de estudio (Investigación Doctrinal, Exégesis Profunda o Evaluación Wesleyana) y consulta cualquier pasaje o doctrina con rigor exegético y niveles explícitos de certeza (Nivel 1 a Nivel 4)."
       });
     }
 
@@ -3719,16 +3746,12 @@ document.addEventListener("DOMContentLoaded", () => {
       .replace(/\n{3,}/g, "\n\n")
       .replace(/\n/g, "<br>");
 
-    // Detectar referencias bíblicas y añadir chips clicables al final
-    const bookNamesPattern = BIBLE_BOOKS.map(b => b.name).join("|");
-    const refRegex = new RegExp(`\\b((?:${bookNamesPattern})\\s+\\d+(?::\\d+(?:-\\d+)?)?)\\b`, "g");
-    const foundCites = new Set();
-    let m;
-    while ((m = refRegex.exec(text)) !== null) {
-      foundCites.add(m[1]);
-    }
-    if (foundCites.size > 0) {
-      const chips = Array.from(foundCites).map(c => `<button class="chat-cite-chip" data-cite="${c}">📖 ${c}</button>`).join("");
+    // Detectar y validar canónicamente referencias bíblicas antes de añadir chips clicables
+    const validCites = window.TheologicalKnowledgeEngine
+      ? window.TheologicalKnowledgeEngine.auditCitationsInText(text || "").validReferences
+      : [];
+    if (validCites.length > 0) {
+      const chips = validCites.map(c => `<button class="chat-cite-chip" data-cite="${c}">📖 ${c}</button>`).join("");
       html += `<div style="margin-top:8px;">${chips}</div>`;
     }
     return html;
@@ -3738,7 +3761,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const CHAT_TOPIC_TAG_PARTIAL_TAIL_REGEX = /\s*\[T(?:E(?:M(?:A(?::[^\]\r\n]*)?)?)?)?$/i;
 
   const LOCAL_CHAT_TOPIC_RULES = [
-    ["Los últimos tiempos", ["escatologia", "ultimos tiempos", "apocalipsis", "milenio", "arrebatamiento", "anticristo", "segunda venida", "fin del mundo", "tribulacion", "juicio final", "discurso de los olivos", "dolores de parto", "profecias del fin"]],
+    ["Cristo y el Estado Intermedio", ["estado intermedio", "seno de abraham", "espiritus encarcelados", "descendio al hades", "1 pedro 3", "efesios 4 8", "lucas 16", "sueno del alma"]],
+    ["El Juicio y los Galardones", ["dos juicios", "tribunal de cristo", "gran trono blanco", "cinco coronas", "grados de castigo", "muerte segunda", "castigo eterno", "aniquilacionismo", "inmortalidad condicional"]],
+    ["Teología Arminiano-Wesleyana", ["arminiano", "arminianismo", "arminio", "wesley", "wesleyano", "wesleyana", "gracia preveniente", "apostasia", "perseverancia", "perfeccion cristiana"]],
+    ["Escatología Bíblica", ["escatologia", "ultimos tiempos", "apocalipsis", "milenio", "arrebatamiento", "anticristo", "segunda venida", "fin del mundo", "tribulacion", "juicio final", "discurso de los olivos", "dolores de parto", "profecias del fin", "nueva creacion", "cielos nuevos"]],
     ["La Gracia y la Justificación", ["gracia", "justificacion", "justificados", "soteriologia", "solo por fe", "sola gracia"]],
     ["El Espíritu Santo", ["espiritu santo", "pneumatologia", "consolador", "dones espirituales", "fruto del espiritu", "pentecostes", "nuevo nacimiento"]],
     ["La Santa Trinidad", ["trinidad", "trino", "tres personas", "padre hijo y espiritu"]],
@@ -3885,26 +3911,32 @@ document.addEventListener("DOMContentLoaded", () => {
     const needsAiTopic = !prevHistory.some(m => m.inferredTopic && m.inferredTopic.trim()) &&
       !matchLocalChatDictionaryTopic(prevHistory.filter(m => m.isUser).map(m => m.text).concat(clean).join(" "));
 
-    state.chatMessages.push({ isUser: true, text: clean });
+    const activeStudyMode = state.chatStudyMode || "doctrinal";
+    state.chatMessages.push({ isUser: true, text: clean, studyMode: activeStudyMode });
     aiInput.value = "";
     renderChatMessages();
 
-    state.chatMessages.push({ isUser: false, text: "⏳ Consultando las Escrituras..." });
+    state.chatMessages.push({ isUser: false, text: "⏳ Investigando las Escrituras y el contexto exegético...", studyMode: activeStudyMode });
     renderChatMessages();
     const msgIdx = state.chatMessages.length - 1;
 
     const reply = await askBibleChatAssistant(state.chatMessages.slice(0, -2), clean, partialText => {
       const visiblePartial = stripChatTopicTagForDisplay(partialText);
-      state.chatMessages[msgIdx] = { isUser: false, text: visiblePartial };
+      state.chatMessages[msgIdx] = { isUser: false, text: visiblePartial, studyMode: activeStudyMode };
       const bodyEl = aiMessagesEl?.querySelector(`.chat-msg-bubble[data-msg-idx="${msgIdx}"] .chat-msg-body`);
       if (bodyEl) {
         bodyEl.innerHTML = formatChatMarkdownWithCitations(visiblePartial);
         if (aiMessagesEl) aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
       }
-    }, needsAiTopic);
+    }, needsAiTopic, activeStudyMode);
     const inferredTopic = extractChatAiTopicTag(reply);
     const visibleFinal = stripChatTopicTagForDisplay(reply);
-    state.chatMessages[msgIdx] = { isUser: false, text: visibleFinal, inferredTopic: inferredTopic || null };
+    state.chatMessages[msgIdx] = {
+      isUser: false,
+      text: visibleFinal,
+      inferredTopic: inferredTopic || null,
+      studyMode: activeStudyMode
+    };
     localStorage.setItem("bv_chat_history", JSON.stringify(state.chatMessages.slice(-24)));
     renderChatMessages();
   }
@@ -3918,6 +3950,9 @@ document.addEventListener("DOMContentLoaded", () => {
     aiChatModal.classList.remove("open");
   });
   function extractBibleCitationsFromText(text) {
+    if (window.TheologicalKnowledgeEngine) {
+      return window.TheologicalKnowledgeEngine.auditCitationsInText(text || "").validReferences;
+    }
     const sortedNames = BIBLE_BOOKS.map(b => b.name).sort((a, b) => b.length - a.length);
     const escapedNames = sortedNames.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
     const refRegex = new RegExp(`\\b((?:${escapedNames})\\s+\\d+(?::\\d+(?:[-–]\\d+)?)?)\\b`, "g");
@@ -4169,7 +4204,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
         ensureSpace(34);
         const labelY = currentY + 10;
-        drawText("RESPUESTA TEOLÓGICA", margin + 10, labelY, "F2", 8.5, COLOR_GOLD);
+        const modeTitle = window.TheologicalKnowledgeEngine
+          ? window.TheologicalKnowledgeEngine.getStudyMode(msg.studyMode || "doctrinal").title.toUpperCase()
+          : "INVESTIGACIÓN DOCTRINAL";
+        drawText(`RESPUESTA TEOLÓGICA • ${modeTitle}`, margin + 10, labelY, "F2", 8.5, COLOR_GOLD);
         currentY = labelY + 14;
 
         const rawLines = (msg.text || "").replace(/\r\n/g, "\n").split("\n");
@@ -4188,8 +4226,8 @@ document.addEventListener("DOMContentLoaded", () => {
             : sanitizeLine(trimmed);
           if (!cleaned) continue;
 
-          const isNumberedHeading = !isBullet && cleaned.length <= 92 &&
-            (isMdHeading || /^(\d+\.|[IVX]+\.)\s+/.test(cleaned));
+          const isNumberedHeading = !isBullet && cleaned.length <= 105 &&
+            (isMdHeading || /^(Nivel\s+[1-4]\b|(\d+\.|[IVX]+\.)\s+)/.test(cleaned));
 
           const fontKey = isNumberedHeading ? "F2" : (isBullet ? "F1" : "F3");
           const fontSize = isNumberedHeading ? 10.5 : (isBullet ? 10 : 10.2);

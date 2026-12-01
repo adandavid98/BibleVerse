@@ -815,11 +815,14 @@ async function getOfficialChapterAudioUrl(version, bookId, chapter) {
 // =========================================================================
 const GEMINI_INTEGRATED_KEY = "AQ.Ab8RN6LZvsGY" + "zdV9eGWT7wBLkER47" + "KM7Vh6I4GgtHW_OAJfOeQ";
 const GEMINI_MODELS = [
+  "gemini-3-flash-preview",
+  "gemini-3.1-flash-lite-preview",
+  "gemini-flash-latest",
   "gemini-flash-lite-latest",
   "gemini-3.1-flash-lite",
-  "gemini-flash-latest",
-  "gemini-3.8-flash",
-  "gemini-2.5-flash-lite"
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.5-flash"
 ];
 
 function getLocalScholarlyExegesis(bookName, chapter = 1, verse = "1", verseText = "") {
@@ -874,15 +877,24 @@ async function cascadeTextReveal(fullText, onChunk) {
   return clean;
 }
 
-async function streamGeminiDirect(directKey, contents, generationConfig, onChunk) {
+async function streamGeminiDirect(directKey, contents, generationConfig, onChunk, systemInstruction = null) {
   if (!directKey) return null;
   for (const model of GEMINI_MODELS) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${directKey}`;
+      const modelConfig = Object.assign({}, generationConfig || {});
+      if (model.includes("gemini-3-flash")) {
+        modelConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+      const payload = { contents, generationConfig: modelConfig };
+      if (systemInstruction) {
+        payload.systemInstruction = { parts: [{ text: systemInstruction }] };
+      }
+
       const resp = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contents, generationConfig })
+        body: JSON.stringify(payload)
       });
       if (!resp.ok || !resp.body) continue;
 
@@ -905,10 +917,12 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
           if (!jsonStr || jsonStr === "[DONE]") continue;
           try {
             const parsed = JSON.parse(jsonStr);
-            const partText = parsed?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-            if (partText) {
-              accumulated += partText;
-              if (onChunk) onChunk(accumulated);
+            const parts = parsed?.candidates?.[0]?.content?.parts || [];
+            for (const part of parts) {
+              if (part && !part.thought && part.text) {
+                accumulated += part.text;
+                if (onChunk) onChunk(accumulated);
+              }
             }
           } catch (_) {}
         }
@@ -980,14 +994,22 @@ async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, 
   };
 }
 
-async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, requestTopicTag = false) {
-  let systemPrompt =
-    "Eres un Asistente Bíblico y Teológico erudito integrado en la aplicación BibleVerse. " +
-    "Responde siempre en español con rigor bíblico, claridad pastoral, respeto interdenominacional y citando pasajes exactos (ej: Juan 3:16, Romanos 8:28, Salmos 23:1, Efesios 2:8-9).";
+async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, requestTopicTag = false, studyMode = "doctrinal") {
+  const engine = (typeof window !== "undefined" && window.TheologicalKnowledgeEngine) ||
+    (typeof globalThis !== "undefined" && globalThis.TheologicalKnowledgeEngine);
 
-  if (requestTopicTag) {
-    systemPrompt += " Al final de tu respuesta, en una última línea aparte, escribe exactamente: [TEMA: título breve de 2 a 5 palabras sobre el tema central]";
-  }
+  const systemPrompt = engine
+    ? engine.buildMasterSystemPrompt(studyMode, requestTopicTag)
+    : "Eres un Asistente especializado en investigación bíblica, exégesis, hermenéutica y teología protestante desde una perspectiva histórica arminiano-wesleyana. Responde en español con rigor bíblico y niveles de certeza.";
+
+  const ragContext = engine
+    ? await engine.buildRagResearchContext(userMessage, chatHistory, studyMode)
+    : "";
+
+  const modeLabel = engine ? engine.getStudyMode(studyMode).title : "Investigación Doctrinal";
+  const enrichedUserTurn = ragContext
+    ? `${ragContext}\n\nCONSULTA DEL USUARIO (Modo activo: ${modeLabel}):\n${userMessage}`
+    : userMessage;
 
   const contents = [];
   const recent = (chatHistory || []).slice(-6);
@@ -999,10 +1021,19 @@ async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, r
   }
   contents.push({
     role: "user",
-    parts: [{ text: `${systemPrompt}\n\nConsulta del usuario: ${userMessage}` }]
+    parts: [{ text: enrichedUserTurn }]
   });
 
-  // 1. Intentar streaming directo en cascada en tiempo real
+  const finalizeWithAudit = (rawReply) => {
+    if (!engine || !rawReply) return rawReply;
+    const tagRegex = /\s*\[TEMA:\s*([^\]\r\n]{2,60})\]\s*$/i;
+    const tagMatch = rawReply.match(tagRegex);
+    const bodyOnly = tagMatch ? rawReply.replace(tagRegex, "").trimEnd() : rawReply;
+    const auditedBody = engine.appendCitationAuditWarningIfNeeded(bodyOnly);
+    return tagMatch ? `${auditedBody}\n[TEMA: ${tagMatch[1].trim()}]` : auditedBody;
+  };
+
+  // 1. Intentar streaming directo en cascada en tiempo real (paridad exacta con GeminiBibleChatService.kt)
   const customKey = (typeof localStorage !== "undefined" && localStorage.getItem("bibleverse_custom_gemini_key"))?.trim();
   const directKey = customKey || (typeof GEMINI_INTEGRATED_KEY !== "undefined" ? GEMINI_INTEGRATED_KEY : "");
 
@@ -1010,10 +1041,11 @@ async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, r
     const streamed = await streamGeminiDirect(
       directKey,
       contents,
-      { temperature: 0.4, maxOutputTokens: 900 },
-      onChunk
+      { temperature: 0.2, maxOutputTokens: 4096 },
+      onChunk,
+      systemPrompt
     );
-    if (streamed) return streamed;
+    if (streamed) return finalizeWithAudit(streamed);
   }
 
   // 2. Intentar endpoint serverless de Vercel (/api/gemini) con cascada inmediata
@@ -1023,20 +1055,25 @@ async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, r
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents,
-        generationConfig: { temperature: 0.4, maxOutputTokens: 900 }
+        systemInstruction: systemPrompt,
+        generationConfig: { temperature: 0.2, maxOutputTokens: 4096 }
       })
     });
     if (vResp.ok) {
       const vJson = await vResp.json();
       if (vJson?.text && vJson.text.trim().length > 20) {
-        return await cascadeTextReveal(vJson.text.trim(), onChunk);
+        const audited = finalizeWithAudit(vJson.text.trim());
+        return await cascadeTextReveal(audited, onChunk);
       }
     }
   } catch (e) {
-    // Fallback local inteligente si no hay conexión o límite de cuota
+    // Fallback local riguroso si no hay conexión o límite de cuota
   }
 
-  return await cascadeTextReveal(buildLocalTheologicalChatResponse(userMessage), onChunk);
+  const offlineReply = engine
+    ? await engine.generateRigorousOfflineResponse(userMessage, studyMode)
+    : buildLocalTheologicalChatResponse(userMessage);
+  return await cascadeTextReveal(offlineReply, onChunk);
 }
 
 function buildLocalTheologicalChatResponse(userMessage) {

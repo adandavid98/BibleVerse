@@ -11,6 +11,7 @@ import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import com.example.data.bible.BibleCatalog
 import com.example.data.bible.ChatMessage
+import com.example.data.bible.TheologicalKnowledgeEngine
 import com.example.data.model.VerseEntity
 import com.example.ui.reader.export.CardBitmapRenderer
 import java.io.File
@@ -374,18 +375,12 @@ object ExportManager {
             return result
         }
 
-        val bookNamesRegexPart = BibleCatalog.books
-            .map { Regex.escape(it.name) }
-            .sortedByDescending { it.length }
-            .joinToString("|")
-        val citationRegex = Regex("""\b((?:$bookNamesRegexPart)\s+\d+(?::\d+(?:[-–]\d+)?)?)\b""")
-
         fun extractCitations(msg: ChatMessage): List<String> {
             val found = LinkedHashSet<String>()
-            msg.suggestedVerseReference?.trim()?.takeIf { it.isNotEmpty() }?.let { found.add(it) }
-            citationRegex.findAll(msg.text).forEach { match ->
-                found.add(match.groupValues[1].replace("–", "-"))
+            msg.suggestedVerseReference?.trim()?.let { ref ->
+                TheologicalKnowledgeEngine.validateReference(ref)?.let { found.add(it) }
             }
+            found.addAll(TheologicalKnowledgeEngine.auditCitationsInText(msg.text).validReferences)
             return found.toList()
         }
 
@@ -488,7 +483,8 @@ object ExportManager {
             } else {
                 ensureSpace(34f)
                 val labelY = currentY + 10f
-                canvas.drawText("RESPUESTA TEOLÓGICA", margin + 10f, labelY, roleAssistantPaint)
+                val modeBadge = "RESPUESTA TEOLÓGICA • ${msg.studyMode.title.uppercase()}"
+                canvas.drawText(modeBadge, margin + 10f, labelY, roleAssistantPaint)
                 if (msgTime.isNotEmpty()) {
                     canvas.drawText(msgTime, pageWidth - margin, labelY, timePaint)
                 }
@@ -514,8 +510,8 @@ object ExportManager {
                     }
                     if (cleaned.isEmpty()) continue
 
-                    val isNumberedHeading = !isBullet && cleaned.length <= 92 &&
-                        (isMarkdownHeading || cleaned.matches(Regex("""^(\d+\.|[IVX]+\.)\s+.+""")))
+                    val isNumberedHeading = !isBullet && cleaned.length <= 105 &&
+                        (isMarkdownHeading || cleaned.matches(Regex("""^(Nivel\s+[1-4]\b.*|(\d+\.|[IVX]+\.)\s+.+)""")))
 
                     val paintToUse = when {
                         isNumberedHeading -> headingPaint

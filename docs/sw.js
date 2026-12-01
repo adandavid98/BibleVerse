@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bibleverse-pwa-v2.5.46';
+const CACHE_NAME = 'bibleverse-pwa-v2.5.47';
 const OFFLINE_BIBLE_CACHE = 'bibleverse-offline-bibles-v1';
 const STATIC_ASSETS = [
   './',
@@ -12,6 +12,7 @@ const STATIC_ASSETS = [
   './js/data/initial-verses.js',
   './js/data/bible-metadata.js',
   './js/data/plans-catalog.js',
+  './js/data/theological-corpus.js',
   './js/bible-data.js',
   './js/cloud-sync.js',
   './js/app.js',
