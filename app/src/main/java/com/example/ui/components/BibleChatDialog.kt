@@ -282,70 +282,6 @@ fun BibleChatDialog(
 
                 Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                // 3-Mode Theological Research Selector (Doctrinal | Exegesis | Arminian-Wesleyan)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        items(TheologicalStudyMode.entries) { mode ->
-                            val isSelected = selectedMode == mode
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { onSelectMode(mode) },
-                                label = {
-                                    Text(
-                                        text = mode.title,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            fontSize = 12.5.sp
-                                        )
-                                    )
-                                },
-                                modifier = Modifier.height(32.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = selectedMode.subtitle,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp, start = 2.dp)
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        items(ResponseDepthPreference.entries) { depth ->
-                            val isDepthSelected = selectedDepth == depth
-                            FilterChip(
-                                selected = isDepthSelected,
-                                onClick = { onSelectDepth(depth) },
-                                label = {
-                                    Text(
-                                        text = depth.chipLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = if (isDepthSelected) FontWeight.Bold else FontWeight.Medium,
-                                            fontSize = 11.5.sp
-                                        )
-                                    )
-                                },
-                                modifier = Modifier.height(28.dp)
-                            )
-                        }
-                    }
-                }
-
-                Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-
                 // Messages list
                 Box(
                     modifier = Modifier
@@ -712,50 +648,13 @@ fun ChatMessageBubble(
                         )
                     }
 
-                    if (onQuickFollowUp != null) {
+                    if (validCitations.isNotEmpty() && onVerseClick != null) {
                         Spacer(modifier = Modifier.width(6.dp))
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            item {
-                                SuggestionChip(
-                                    onClick = {
-                                        onQuickFollowUp(
-                                            "Resume tu respuesta anterior de forma breve y directa (2 a 3 párrafos claros con la cita bíblica principal, manteniendo el rigor sin especulación).",
-                                            ResponseDepthPreference.BRIEF
-                                        )
-                                    },
-                                    enabled = !isLoading,
-                                    label = {
-                                        Text(
-                                            text = "⚡ Breve",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.5.sp)
-                                        )
-                                    },
-                                    modifier = Modifier.height(30.dp)
-                                )
-                            }
-                            item {
-                                SuggestionChip(
-                                    onClick = {
-                                        onQuickFollowUp(
-                                            "Profundiza en tu respuesta anterior con exégesis completa, contexto histórico-literario, niveles de certeza (Nivel 1 a Nivel 4) y fuentes académicas.",
-                                            ResponseDepthPreference.DEEP
-                                        )
-                                    },
-                                    enabled = !isLoading,
-                                    label = {
-                                        Text(
-                                            text = "🔎 Profundizar",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.5.sp)
-                                        )
-                                    },
-                                    modifier = Modifier.height(30.dp)
-                                )
-                            }
-                            if (validCitations.isNotEmpty() && onVerseClick != null) {
-                                items(validCitations) { cite ->
+                            items(validCitations) { cite ->
                                     SuggestionChip(
                                         onClick = { onVerseClick(cite) },
                                         label = {
@@ -766,7 +665,6 @@ fun ChatMessageBubble(
                                         },
                                         modifier = Modifier.height(30.dp)
                                     )
-                                }
                             }
                         }
                     } else if (validCitations.isNotEmpty() && onVerseClick != null) {

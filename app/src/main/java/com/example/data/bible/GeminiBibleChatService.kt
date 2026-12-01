@@ -227,9 +227,10 @@ object GeminiBibleChatService {
             )
         }
 
+        val effectiveMode = TheologicalKnowledgeEngine.inferBestModeIfAuto(studyMode, userQuestion)
         val effectiveDepth = TheologicalKnowledgeEngine.resolveEffectiveDepth(
             question = userQuestion,
-            mode = studyMode,
+            mode = effectiveMode,
             preferredDepth = depthPreference
         )
 
@@ -238,19 +239,19 @@ object GeminiBibleChatService {
             context = context,
             userQuestion = userQuestion,
             recentHistory = history,
-            mode = studyMode,
+            mode = effectiveMode,
             depthPreference = depthPreference
         )
 
         val effectiveSystemPrompt = TheologicalKnowledgeEngine.buildMasterSystemPrompt(
-            mode = studyMode,
+            mode = effectiveMode,
             requestTopicTag = requestTopicTag,
             effectiveDepth = effectiveDepth
         )
 
         val enrichedUserTurn = buildString {
             append(ragResearchContext)
-            append("\n\nCONSULTA DEL USUARIO (Modo activo: ${studyMode.title}):\n")
+            append("\n\nCONSULTA DEL USUARIO (Enfoque: ${effectiveMode.title}):\n")
             append(userQuestion)
         }
 

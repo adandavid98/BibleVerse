@@ -549,8 +549,8 @@ object TheologicalKnowledgeEngine {
 
     private val BRIEF_CUES = listOf(
         "se breve", "en breve", "resumido", "resume", "resumen", "en resumen",
-        "respuesta corta", "en pocas palabras", "breve", "corto", "corta",
-        "concreto", "directo al grano"
+        "respuesta corta", "en pocas palabras", "breve", "brevemente", "sucintamente",
+        "corto", "corta", "concreto", "directo al grano"
     )
 
     private val DEEP_CUES = listOf(
@@ -559,11 +559,38 @@ object TheologicalKnowledgeEngine {
         "exegesis completa"
     )
 
+    private val WESLEYAN_CUES = listOf(
+        "arminio", "arminiano", "arminiana", "wesley", "wesleyano", "wesleyana", "calvinis",
+        "reformad", "remonstrante", "perseverancia", "apostasia", "predestinacion",
+        "eleccion condicional", "gracia preveniente", "santificacion entera",
+        "perfeccion cristiana", "seguridad eterna", "expiacion ilimitada"
+    )
+
+    private val EXEGESIS_CUES = listOf(
+        "exegesis", "exegetic", "en su contexto", "griego", "hebreo", "arameo", "lexico",
+        "sintaxis", "gramatical", "variante textual", "palabra original", "idioma original",
+        "critica textual", "genero literario"
+    )
+
+    fun resolveStudyMode(question: String): TheologicalStudyMode {
+        val norm = normalizeForMatch(question)
+        if (norm.isBlank()) return TheologicalStudyMode.DOCTRINAL
+        if (WESLEYAN_CUES.any { norm.contains(it) }) return TheologicalStudyMode.ARMINIAN_WESLEYAN
+        if (EXEGESIS_CUES.any { norm.contains(it) }) return TheologicalStudyMode.EXEGESIS
+        if (Regex("""\bque (significa|quiere decir|ensena)\b""").containsMatchIn(norm) &&
+            Regex("""\d+:\d+""").containsMatchIn(norm)
+        ) {
+            return TheologicalStudyMode.EXEGESIS
+        }
+        return TheologicalStudyMode.DOCTRINAL
+    }
+
     fun resolveEffectiveDepth(
         question: String,
         mode: TheologicalStudyMode,
         preferredDepth: ResponseDepthPreference = ResponseDepthPreference.AUTO
     ): ResponseDepthPreference {
+        val effectiveMode = inferBestModeIfAuto(mode, question)
         val norm = normalizeForMatch(question)
         if (norm.isNotBlank()) {
             if (BRIEF_CUES.any { cue -> Regex("""\b${Regex.escape(cue)}\b""").containsMatchIn(norm) }) {
@@ -576,14 +603,18 @@ object TheologicalKnowledgeEngine {
         if (preferredDepth != ResponseDepthPreference.AUTO) {
             return preferredDepth
         }
-        if (mode != TheologicalStudyMode.DOCTRINAL || matchDossiers(question).isNotEmpty()) {
+        if (effectiveMode != TheologicalStudyMode.DOCTRINAL || matchDossiers(question).isNotEmpty()) {
             return ResponseDepthPreference.DEEP
         }
         return ResponseDepthPreference.AUTO
     }
 
     fun inferBestModeIfAuto(requestedMode: TheologicalStudyMode, question: String): TheologicalStudyMode {
-        return requestedMode
+        return if (requestedMode == TheologicalStudyMode.DOCTRINAL) {
+            resolveStudyMode(question)
+        } else {
+            requestedMode
+        }
     }
 
     fun matchDossiers(queryText: String): List<TheologicalDossier> {
@@ -744,7 +775,8 @@ object TheologicalKnowledgeEngine {
         mode: TheologicalStudyMode,
         depthPreference: ResponseDepthPreference = ResponseDepthPreference.AUTO
     ): String {
-        val effectiveDepth = resolveEffectiveDepth(userQuestion, mode, depthPreference)
+        val effectiveMode = inferBestModeIfAuto(mode, userQuestion)
+        val effectiveDepth = resolveEffectiveDepth(userQuestion, effectiveMode, depthPreference)
         val combinedSearch = (recentHistory.takeLast(2).map { it.text } + userQuestion).joinToString(" ")
         val matchedDossiers = matchDossiers(userQuestion).ifEmpty { matchDossiers(combinedSearch) }
         val matchedLexical = matchLexicalEntries(userQuestion).ifEmpty { matchLexicalEntries(combinedSearch) }
@@ -776,7 +808,7 @@ object TheologicalKnowledgeEngine {
 
         return buildString {
             append("[EXPEDIENTE DE INVESTIGACIÓN BÍBLICA, EXEGÉTICA Y DOCUMENTAL VERIFICADO (RAG)]\n")
-            append("Modo de trabajo activo: ${mode.title} (${mode.subtitle}).\n")
+            append("Enfoque inferido de la consulta: ${effectiveMode.title} (${effectiveMode.subtitle}).\n")
             append("Profundidad de respuesta resuelta: ${effectiveDepth.label} (${effectiveDepth.subtitle}).\n")
             if (explicitAudit.invalidReferences.isNotEmpty()) {
                 append("ALERTA CRÍTICA DE VALIDACIÓN: El usuario mencionó referencias inexistentes en el canon RVR1960 (${explicitAudit.invalidReferences.joinToString(", ")}). Señálalo con respeto y corrige la cita antes de exponer.\n")
@@ -938,6 +970,7 @@ IV. REGLAS DE EXÉGESIS Y SALVAGUARDAS DOCTRINALES ESPECÍFICAS
 
 V. FORMATO DE LECTURA LIMPIA
 No uses formato markdown con asteriscos (*) ni almohadillas (#). Escribe en español claro, riguroso, sereno y edificante, usando encabezados numerados (1., 2., etc.), viñetas con punto medio (• ) y citas bíblicas exactas verificadas (Libro Capítulo:Versículo).
+Empieza siempre directamente con el contenido: nunca imprimas nombres de modos, etiquetas de formato, de profundidad ni títulos como «Modo activo» o «Modo Breve». La extensión y la estructura las decides tú según la naturaleza de la pregunta.
 
 $modeSpecificFormat
 
@@ -952,7 +985,8 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
         mode: TheologicalStudyMode = TheologicalStudyMode.DOCTRINAL,
         depthPreference: ResponseDepthPreference = ResponseDepthPreference.AUTO
     ): String {
-        val effectiveDepth = resolveEffectiveDepth(question, mode, depthPreference)
+        val effectiveMode = inferBestModeIfAuto(mode, question)
+        val effectiveDepth = resolveEffectiveDepth(question, effectiveMode, depthPreference)
         val dossiers = matchDossiers(question)
         val lexicals = matchLexicalEntries(question)
 
@@ -966,7 +1000,6 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
             if (effectiveDepth == ResponseDepthPreference.BRIEF) {
                 val firstPass = prioritizedRefs.firstOrNull()?.let { lookupRvr1960PassageText(context, it) }
                 return buildString {
-                    append("Modo Breve • ${mode.title} (Resumen Verificado Offline)\n\n")
                     append("${primary.title}\n")
                     if (firstPass != null) {
                         append("• Pasaje clave (${firstPass.first}, RVR1960): «${firstPass.second}»\n\n")
@@ -979,7 +1012,7 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
                     if (!debateOrLimit.isNullOrBlank()) {
                         append("Cautela exegética: $debateOrLimit\n")
                     }
-                    append("\nSi deseas exégesis completa, contexto histórico-léxico y todos los niveles de certeza (Nivel 1–4), toca «Profundizar».")
+                    append("\nSi deseas exégesis completa, contexto histórico-léxico y todos los niveles de certeza (Nivel 1–4), pídemelo («profundiza» o «en detalle»).")
                 }.trim()
             }
 
@@ -992,7 +1025,6 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
             }
 
             return buildString {
-                append("Modo activo: ${mode.title} (Motor Teológico Verificado Offline)\n\n")
                 append("1. Tema y Textos Bíblicos Principales\n")
                 append("Estudio riguroso sobre: ${primary.title}. Pasajes fundamentales: ${primary.keyPassages.joinToString(", ")}.\n")
                 if (samplePassages.isNotEmpty()) {
@@ -1038,7 +1070,6 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
         }
 
         return buildString {
-            append("Modo activo: ${mode.title} (Motor Teológico Verificado Offline)\n\n")
             append("1. Principio Exegético Fundamental\n")
             append("«Toda la Escritura es inspirada por Dios, y útil para enseñar, para redargüir, para corregir, para instruir en justicia» (2 Timoteo 3:16, RVR1960).\n")
             if (fetched.isNotEmpty()) {

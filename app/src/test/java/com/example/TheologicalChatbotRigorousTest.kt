@@ -278,10 +278,27 @@ class TheologicalChatbotRigorousTest {
             forceOffline = true
         )
 
-        assertTrue(briefReply.text.contains("Modo Breve"))
+        assertTrue(!briefReply.text.contains("Modo Breve"))
         assertTrue(briefReply.text.contains("Nivel 1"))
-        assertTrue(briefReply.text.contains("Profundizar"))
+        assertTrue(briefReply.text.contains("profundiza"))
         assertTrue(briefReply.text.length < deepReply.text.length)
         assertTrue(deepReply.text.contains("Nivel 4"))
+        assertTrue(!deepReply.text.contains("Modo activo:"))
+    }
+
+    @Test
+    fun automaticStudyModeResolution_infersExegesisAndWesleyanFromQuestion() {
+        assertEquals(
+            TheologicalStudyMode.DOCTRINAL,
+            TheologicalKnowledgeEngine.resolveStudyMode("¿Qué dice la Biblia sobre la oración?")
+        )
+        assertEquals(
+            TheologicalStudyMode.EXEGESIS,
+            TheologicalKnowledgeEngine.resolveStudyMode("¿Qué significa 1 Pedro 3:18-20 en su contexto?")
+        )
+        assertEquals(
+            TheologicalStudyMode.ARMINIAN_WESLEYAN,
+            TheologicalKnowledgeEngine.resolveStudyMode("¿Qué enseñaron Arminio y Wesley sobre la perseverancia?")
+        )
     }
 }
