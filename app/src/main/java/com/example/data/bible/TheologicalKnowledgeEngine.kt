@@ -36,6 +36,38 @@ enum class TheologicalStudyMode(
     }
 }
 
+enum class ResponseDepthPreference(
+    val id: String,
+    val label: String,
+    val chipLabel: String,
+    val subtitle: String
+) {
+    AUTO(
+        id = "auto",
+        label = "Auto",
+        chipLabel = "Auto",
+        subtitle = "Ajusta la extensión automáticamente según el tema"
+    ),
+    BRIEF(
+        id = "brief",
+        label = "Breve",
+        chipLabel = "⚡ Breve",
+        subtitle = "Respuesta directa y concisa en 2 a 4 párrafos con cita RVR1960"
+    ),
+    DEEP(
+        id = "deep",
+        label = "Profundo",
+        chipLabel = "🔎 Profundo",
+        subtitle = "Estudio completo con exégesis, posturas históricas y Niveles 1–4"
+    );
+
+    companion object {
+        fun fromId(id: String?): ResponseDepthPreference {
+            return entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: AUTO
+        }
+    }
+}
+
 data class LexicalStudyEntry(
     val id: String,
     val keywords: List<String>,
@@ -515,6 +547,41 @@ object TheologicalKnowledgeEngine {
         )
     )
 
+    private val BRIEF_CUES = listOf(
+        "se breve", "en breve", "resumido", "resume", "resumen", "en resumen",
+        "respuesta corta", "en pocas palabras", "breve", "corto", "corta",
+        "concreto", "directo al grano"
+    )
+
+    private val DEEP_CUES = listOf(
+        "profundiza", "profundizar", "en detalle", "a fondo", "estudio completo",
+        "mas detalle", "amplia", "ampliar", "extenso", "analisis profundo",
+        "exegesis completa"
+    )
+
+    fun resolveEffectiveDepth(
+        question: String,
+        mode: TheologicalStudyMode,
+        preferredDepth: ResponseDepthPreference = ResponseDepthPreference.AUTO
+    ): ResponseDepthPreference {
+        val norm = normalizeForMatch(question)
+        if (norm.isNotBlank()) {
+            if (BRIEF_CUES.any { cue -> Regex("""\b${Regex.escape(cue)}\b""").containsMatchIn(norm) }) {
+                return ResponseDepthPreference.BRIEF
+            }
+            if (DEEP_CUES.any { cue -> Regex("""\b${Regex.escape(cue)}\b""").containsMatchIn(norm) }) {
+                return ResponseDepthPreference.DEEP
+            }
+        }
+        if (preferredDepth != ResponseDepthPreference.AUTO) {
+            return preferredDepth
+        }
+        if (mode != TheologicalStudyMode.DOCTRINAL || matchDossiers(question).isNotEmpty()) {
+            return ResponseDepthPreference.DEEP
+        }
+        return ResponseDepthPreference.AUTO
+    }
+
     fun inferBestModeIfAuto(requestedMode: TheologicalStudyMode, question: String): TheologicalStudyMode {
         return requestedMode
     }
@@ -674,8 +741,10 @@ object TheologicalKnowledgeEngine {
         context: Context?,
         userQuestion: String,
         recentHistory: List<ChatMessage>,
-        mode: TheologicalStudyMode
+        mode: TheologicalStudyMode,
+        depthPreference: ResponseDepthPreference = ResponseDepthPreference.AUTO
     ): String {
+        val effectiveDepth = resolveEffectiveDepth(userQuestion, mode, depthPreference)
         val combinedSearch = (recentHistory.takeLast(2).map { it.text } + userQuestion).joinToString(" ")
         val matchedDossiers = matchDossiers(userQuestion).ifEmpty { matchDossiers(combinedSearch) }
         val matchedLexical = matchLexicalEntries(userQuestion).ifEmpty { matchLexicalEntries(combinedSearch) }
@@ -708,6 +777,7 @@ object TheologicalKnowledgeEngine {
         return buildString {
             append("[EXPEDIENTE DE INVESTIGACIÓN BÍBLICA, EXEGÉTICA Y DOCUMENTAL VERIFICADO (RAG)]\n")
             append("Modo de trabajo activo: ${mode.title} (${mode.subtitle}).\n")
+            append("Profundidad de respuesta resuelta: ${effectiveDepth.label} (${effectiveDepth.subtitle}).\n")
             if (explicitAudit.invalidReferences.isNotEmpty()) {
                 append("ALERTA CRÍTICA DE VALIDACIÓN: El usuario mencionó referencias inexistentes en el canon RVR1960 (${explicitAudit.invalidReferences.joinToString(", ")}). Señálalo con respeto y corrige la cita antes de exponer.\n")
             }
@@ -749,10 +819,19 @@ object TheologicalKnowledgeEngine {
 
     fun buildMasterSystemPrompt(
         mode: TheologicalStudyMode,
-        requestTopicTag: Boolean = false
+        requestTopicTag: Boolean = false,
+        effectiveDepth: ResponseDepthPreference = ResponseDepthPreference.AUTO
     ): String {
-        val modeSpecificFormat = when (mode) {
-            TheologicalStudyMode.EXEGESIS -> """
+        val modeSpecificFormat = if (effectiveDepth == ResponseDepthPreference.BRIEF) {
+            """
+IX. FORMATO DE RESPUESTA ACTIVO — MODO BREVE Y DIRECTO
+Responde de forma clara, concisa y rigurosa en 2 a 4 párrafos breves (o viñetas cortas), sin desplegar las 7 u 8 secciones numeradas completas:
+1. Ve directo al núcleo de la consulta citando el pasaje exacto en Reina-Valera 1960 dentro de su contexto.
+2. Si el tema implica interpretaciones debatidas o silencio bíblico, acláralo en una oración honesta con su nivel de certeza (sin presentar especulaciones ni hipótesis discutidas como enseñanza explícita).
+""".trimIndent()
+        } else {
+            when (mode) {
+                TheologicalStudyMode.EXEGESIS -> """
 IX. FORMATO DE RESPUESTA ACTIVO — MODO 1: EXÉGESIS PROFUNDA
 Organiza tu estudio con claridad pedagógica en estas secciones numeradas (adaptando la extensión si el pasaje es sencillo):
 1. Delimitación literaria, género y texto principal (Reina-Valera 1960)
@@ -764,7 +843,7 @@ Organiza tu estudio con claridad pedagógica en estas secciones numeradas (adapt
 7. Fuentes bíblicas, léxicas y académicas de referencia
 """.trimIndent()
 
-            TheologicalStudyMode.ARMINIAN_WESLEYAN -> """
+                TheologicalStudyMode.ARMINIAN_WESLEYAN -> """
 IX. FORMATO DE RESPUESTA ACTIVO — MODO 3: EVALUACIÓN ARMINIANO-WESLEYANA
 Aplica rigurosamente los tres filtros en orden estricto (primero el texto bíblico, después la historia, luego la identidad confesional):
 1. Cuestión doctrinal y textos bíblicos principales en su contexto
@@ -776,9 +855,12 @@ Aplica rigurosamente los tres filtros en orden estricto (primero el texto bíbli
 7. Fuentes primarias y secundarias de referencia
 """.trimIndent()
 
-            TheologicalStudyMode.DOCTRINAL -> """
-IX. FORMATO DE RESPUESTA ACTIVO — MODO 2: INVESTIGACIÓN DOCTRINAL
-Organiza las respuestas doctrinales con rigor y claridad (adaptando con sobriedad la extensión cuando la consulta sea sencilla o pastoral):
+                TheologicalStudyMode.DOCTRINAL -> if (effectiveDepth == ResponseDepthPreference.AUTO) {
+                    """
+IX. FORMATO DE RESPUESTA ACTIVO — MODO 2: INVESTIGACIÓN DOCTRINAL (PROFUNDIDAD ADAPTATIVA)
+Evalúa primero la naturaleza de la consulta antes de elegir la extensión:
+• Si la pregunta es puntual, fáctica, devocional o pastoral sencilla: responde de manera directa y concisa en 2 a 4 párrafos claros con citas exactas de Reina-Valera 1960 en su contexto y pleno rigor anti-especulación, sin forzar encabezados ni las 8 secciones numeradas.
+• Si la pregunta aborda una doctrina amplia, escatología, un pasaje difícil o controversias teológicas entre cristianos: despliega automáticamente la estructura doctrinal completa:
 1. Tema de investigación y textos bíblicos principales (contextualizados, no solo enumerados)
 2. Contexto histórico, cultural y género literario (narrativa, poesía, parábola, epístola, profecía o apocalíptica)
 3. Exégesis, análisis lingüístico relevante y relaciones intertextuales
@@ -788,6 +870,21 @@ Organiza las respuestas doctrinales con rigor y claridad (adaptando con sobrieda
 7. Conclusión doctrinal clasificada por la escala obligatoria de certeza (Nivel 1: Enseñanza explícita; Nivel 2: Deducción teológica sólida; Nivel 3: Interpretación plausible; Nivel 4: Hipótesis especulativa / Lo que la Biblia no revela con certeza)
 8. Fuentes léxicas, exegéticas e históricas de respaldo
 """.trimIndent()
+                } else {
+                    """
+IX. FORMATO DE RESPUESTA ACTIVO — MODO 2: INVESTIGACIÓN DOCTRINAL
+Organiza las respuestas doctrinales con rigor y claridad (desplegando el análisis completo):
+1. Tema de investigación y textos bíblicos principales (contextualizados, no solo enumerados)
+2. Contexto histórico, cultural y género literario (narrativa, poesía, parábola, epístola, profecía o apocalíptica)
+3. Exégesis, análisis lingüístico relevante y relaciones intertextuales
+4. Desarrollo en la teología bíblica (progreso de la revelación en AT y NT sin anacronismos)
+5. Interpretaciones históricas y evaluación ecuánime de sus argumentos y dificultades
+6. Marco protestante arminiano-wesleyano histórico (cuando sea pertinente al tema, sin forzar temas no distintivos)
+7. Conclusión doctrinal clasificada por la escala obligatoria de certeza (Nivel 1: Enseñanza explícita; Nivel 2: Deducción teológica sólida; Nivel 3: Interpretación plausible; Nivel 4: Hipótesis especulativa / Lo que la Biblia no revela con certeza)
+8. Fuentes léxicas, exegéticas e históricas de respaldo
+""".trimIndent()
+                }
+            }
         }
 
         val topicSuffix = if (requestTopicTag) {
@@ -852,8 +949,10 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
     suspend fun generateRigorousOfflineResponse(
         context: Context?,
         question: String,
-        mode: TheologicalStudyMode = TheologicalStudyMode.DOCTRINAL
+        mode: TheologicalStudyMode = TheologicalStudyMode.DOCTRINAL,
+        depthPreference: ResponseDepthPreference = ResponseDepthPreference.AUTO
     ): String {
+        val effectiveDepth = resolveEffectiveDepth(question, mode, depthPreference)
         val dossiers = matchDossiers(question)
         val lexicals = matchLexicalEntries(question)
 
@@ -863,6 +962,27 @@ La fidelidad al texto bíblico está por encima de la elegancia de una explicaci
                 addAll(auditCitationsInText(question).validReferences)
                 addAll(primary.keyPassages)
             }
+
+            if (effectiveDepth == ResponseDepthPreference.BRIEF) {
+                val firstPass = prioritizedRefs.firstOrNull()?.let { lookupRvr1960PassageText(context, it) }
+                return buildString {
+                    append("Modo Breve • ${mode.title} (Resumen Verificado Offline)\n\n")
+                    append("${primary.title}\n")
+                    if (firstPass != null) {
+                        append("• Pasaje clave (${firstPass.first}, RVR1960): «${firstPass.second}»\n\n")
+                    } else {
+                        append("• Pasajes clave: ${prioritizedRefs.take(3).joinToString(", ")}\n\n")
+                    }
+                    append("Nivel 1 (Enseñanza explícita): ${primary.level1Explicit.firstOrNull().orEmpty()}\n")
+                    val debateOrLimit = primary.level3PlausiblePositions.firstOrNull()
+                        ?: primary.level4SpeculativeOrSilence.firstOrNull()
+                    if (!debateOrLimit.isNullOrBlank()) {
+                        append("Cautela exegética: $debateOrLimit\n")
+                    }
+                    append("\nSi deseas exégesis completa, contexto histórico-léxico y todos los niveles de certeza (Nivel 1–4), toca «Profundizar».")
+                }.trim()
+            }
+
             val samplePassages = mutableListOf<String>()
             for (ref in prioritizedRefs.take(3)) {
                 val p = lookupRvr1960PassageText(context, ref)

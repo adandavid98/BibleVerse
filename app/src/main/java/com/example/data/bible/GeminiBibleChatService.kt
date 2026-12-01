@@ -203,6 +203,7 @@ object GeminiBibleChatService {
         userQuestion: String,
         requestTopicTag: Boolean = false,
         studyMode: TheologicalStudyMode = TheologicalStudyMode.DOCTRINAL,
+        depthPreference: ResponseDepthPreference = ResponseDepthPreference.AUTO,
         context: Context? = null,
         forceOffline: Boolean = false,
         onChunk: suspend (String) -> Unit
@@ -214,7 +215,8 @@ object GeminiBibleChatService {
             val localResponse = TheologicalKnowledgeEngine.generateRigorousOfflineResponse(
                 context = context,
                 question = userQuestion,
-                mode = studyMode
+                mode = studyMode,
+                depthPreference = depthPreference
             )
             onChunk(localResponse)
             return@withContext ChatMessage(
@@ -225,17 +227,25 @@ object GeminiBibleChatService {
             )
         }
 
+        val effectiveDepth = TheologicalKnowledgeEngine.resolveEffectiveDepth(
+            question = userQuestion,
+            mode = studyMode,
+            preferredDepth = depthPreference
+        )
+
         // Pre-response RAG step: retrieve verified RVR1960 texts, lexical entries, and hermeneutical dossiers
         val ragResearchContext = TheologicalKnowledgeEngine.buildRagResearchContext(
             context = context,
             userQuestion = userQuestion,
             recentHistory = history,
-            mode = studyMode
+            mode = studyMode,
+            depthPreference = depthPreference
         )
 
         val effectiveSystemPrompt = TheologicalKnowledgeEngine.buildMasterSystemPrompt(
             mode = studyMode,
-            requestTopicTag = requestTopicTag
+            requestTopicTag = requestTopicTag,
+            effectiveDepth = effectiveDepth
         )
 
         val enrichedUserTurn = buildString {
@@ -408,7 +418,8 @@ object GeminiBibleChatService {
         val fallbackBody = TheologicalKnowledgeEngine.generateRigorousOfflineResponse(
             context = context,
             question = userQuestion,
-            mode = studyMode
+            mode = studyMode,
+            depthPreference = depthPreference
         )
         val fallbackText = diagnosticNotice + fallbackBody
         onChunk(fallbackText)
@@ -424,6 +435,7 @@ object GeminiBibleChatService {
         history: List<ChatMessage>,
         userQuestion: String,
         studyMode: TheologicalStudyMode = TheologicalStudyMode.DOCTRINAL,
+        depthPreference: ResponseDepthPreference = ResponseDepthPreference.AUTO,
         context: Context? = null,
         forceOffline: Boolean = false
     ): ChatMessage {
@@ -431,6 +443,7 @@ object GeminiBibleChatService {
             history = history,
             userQuestion = userQuestion,
             studyMode = studyMode,
+            depthPreference = depthPreference,
             context = context,
             forceOffline = forceOffline
         ) { /* no-op */ }

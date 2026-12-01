@@ -107,6 +107,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Historial de Chat IA y Modo de Investigación Teológica
     chatStudyMode: localStorage.getItem("bv_chat_study_mode") || "doctrinal",
+    chatDepthPreference: localStorage.getItem("bv_chat_depth_pref") || "auto",
     chatMessages: JSON.parse(localStorage.getItem("bv_chat_history") || "[]")
   };
 
@@ -3649,6 +3650,15 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  function syncChatDepthModeUi() {
+    const engine = window.TheologicalKnowledgeEngine;
+    const depthObj = engine ? engine.getDepthMode(state.chatDepthPreference) : { id: "auto" };
+    state.chatDepthPreference = depthObj.id;
+    document.querySelectorAll(".ai-depth-chip").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.depth === depthObj.id);
+    });
+  }
+
   document.querySelectorAll(".ai-mode-chip").forEach(btn => {
     btn.addEventListener("click", () => {
       state.chatStudyMode = btn.dataset.mode || "doctrinal";
@@ -3656,7 +3666,15 @@ document.addEventListener("DOMContentLoaded", () => {
       syncChatStudyModeUi();
     });
   });
+  document.querySelectorAll(".ai-depth-chip").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.chatDepthPreference = btn.dataset.depth || "auto";
+      localStorage.setItem("bv_chat_depth_pref", state.chatDepthPreference);
+      syncChatDepthModeUi();
+    });
+  });
   syncChatStudyModeUi();
+  syncChatDepthModeUi();
 
   function renderChatMessages() {
     if (!aiMessagesEl) return;
@@ -3667,14 +3685,21 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
 
+    const hasAnyUserTurn = state.chatMessages.some(m => m.isUser && (m.text || "").trim().length > 0);
     aiMessagesEl.innerHTML = state.chatMessages.map((msg, idx) => {
       const formattedHtml = formatChatMarkdownWithCitations(msg.text);
       const bubbleWidthStyle = msg.isUser ? "max-width:88%;" : "width:100%; max-width:100%;";
+      const isPendingPlaceholder = !msg.isUser && (msg.text || "").trim().startsWith("⏳");
+      const showFollowUpPills = !msg.isUser && !isPendingPlaceholder && !(idx === 0 && !hasAnyUserTurn);
       return `
         <div class="chat-msg-bubble" data-msg-idx="${idx}" style="align-self:${msg.isUser ? "flex-end" : "flex-start"}; ${bubbleWidthStyle} background:${msg.isUser ? "var(--primary-color)" : "var(--surface-color)"}; color:${msg.isUser ? "var(--on-primary)" : "var(--text-primary)"}; padding:12px 14px; border-radius:16px; border:1px solid var(--border-color); font-size:0.9rem; line-height:1.58;">
           <div class="chat-msg-body">${formattedHtml}</div>
           ${!msg.isUser ? `
-            <div style="display:flex; gap:8px; margin-top:8px; justify-content:flex-end;">
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; justify-content:flex-end;">
+              ${showFollowUpPills ? `
+                <button class="action-pill btn-chat-brief" data-idx="${idx}" style="font-size:0.7rem; padding:3px 8px;">⚡ Breve</button>
+                <button class="action-pill btn-chat-deep" data-idx="${idx}" style="font-size:0.7rem; padding:3px 8px;">🔎 Profundizar</button>
+              ` : ""}
               <button class="action-pill btn-chat-tts" data-idx="${idx}" style="font-size:0.7rem; padding:3px 8px;">🔊 Escuchar</button>
               <button class="action-pill btn-chat-copy" data-idx="${idx}" style="font-size:0.7rem; padding:3px 8px;">📋 Copiar</button>
             </div>
@@ -3724,6 +3749,24 @@ document.addEventListener("DOMContentLoaded", () => {
           u.lang = "es-ES";
           window.speechSynthesis.speak(u);
         }
+      });
+    });
+
+    aiMessagesEl.querySelectorAll(".btn-chat-brief").forEach(btn => {
+      btn.addEventListener("click", () => {
+        sendUserChatMessage(
+          "Resume tu respuesta anterior de forma breve y directa (2 a 3 párrafos claros con la cita bíblica principal, manteniendo el rigor sin especulación).",
+          "brief"
+        );
+      });
+    });
+
+    aiMessagesEl.querySelectorAll(".btn-chat-deep").forEach(btn => {
+      btn.addEventListener("click", () => {
+        sendUserChatMessage(
+          "Profundiza en tu respuesta anterior con exégesis completa, contexto histórico-literario, niveles de certeza (Nivel 1 a Nivel 4) y fuentes académicas.",
+          "deep"
+        );
       });
     });
   }
@@ -3904,7 +3947,7 @@ document.addEventListener("DOMContentLoaded", () => {
     return `BibleVerse - ${safeTopic}.pdf`;
   }
 
-  async function sendUserChatMessage(text) {
+  async function sendUserChatMessage(text, overrideDepth = null) {
     const clean = (text || "").trim();
     if (!clean) return;
     const prevHistory = state.chatMessages.slice();
@@ -3912,6 +3955,7 @@ document.addEventListener("DOMContentLoaded", () => {
       !matchLocalChatDictionaryTopic(prevHistory.filter(m => m.isUser).map(m => m.text).concat(clean).join(" "));
 
     const activeStudyMode = state.chatStudyMode || "doctrinal";
+    const effectivePrefDepth = overrideDepth || state.chatDepthPreference || "auto";
     state.chatMessages.push({ isUser: true, text: clean, studyMode: activeStudyMode });
     aiInput.value = "";
     renderChatMessages();
@@ -3928,7 +3972,7 @@ document.addEventListener("DOMContentLoaded", () => {
         bodyEl.innerHTML = formatChatMarkdownWithCitations(visiblePartial);
         if (aiMessagesEl) aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
       }
-    }, needsAiTopic, activeStudyMode);
+    }, needsAiTopic, activeStudyMode, effectivePrefDepth);
     const inferredTopic = extractChatAiTopicTag(reply);
     const visibleFinal = stripChatTopicTagForDisplay(reply);
     state.chatMessages[msgIdx] = {

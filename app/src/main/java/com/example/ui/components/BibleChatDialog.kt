@@ -51,6 +51,7 @@ import com.example.R
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.bible.ChatMessage
+import com.example.data.bible.ResponseDepthPreference
 import com.example.data.bible.TheologicalKnowledgeEngine
 import com.example.data.bible.TheologicalStudyMode
 import com.example.export.ExportManager
@@ -69,7 +70,10 @@ fun BibleChatDialog(
     onNavigateToVerse: ((String) -> Unit)? = null,
     onAddSuggestedVerse: ((String) -> Unit)? = null,
     selectedMode: TheologicalStudyMode = TheologicalStudyMode.DOCTRINAL,
-    onSelectMode: (TheologicalStudyMode) -> Unit = {}
+    onSelectMode: (TheologicalStudyMode) -> Unit = {},
+    selectedDepth: ResponseDepthPreference = ResponseDepthPreference.AUTO,
+    onSelectDepth: (ResponseDepthPreference) -> Unit = {},
+    onQuickFollowUp: ((String, ResponseDepthPreference) -> Unit)? = null
 ) {
     var inputText by remember { mutableStateOf("") }
     var isExportingPdf by remember { mutableStateOf(false) }
@@ -315,6 +319,29 @@ fun BibleChatDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp, start = 2.dp)
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(ResponseDepthPreference.entries) { depth ->
+                            val isDepthSelected = selectedDepth == depth
+                            FilterChip(
+                                selected = isDepthSelected,
+                                onClick = { onSelectDepth(depth) },
+                                label = {
+                                    Text(
+                                        text = depth.chipLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (isDepthSelected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.5.sp
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.height(28.dp)
+                            )
+                        }
+                    }
                 }
 
                 Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -401,8 +428,18 @@ fun BibleChatDialog(
                             items(chatMessages, key = { it.id }) { message ->
                                 ChatMessageBubble(
                                     message = message,
+                                    isLoading = isLoading,
                                     onCopy = { clipboardManager.setText(AnnotatedString(message.text.replace("*", "").replace("#", ""))) },
-                                    onNavigateToVerse = onNavigateToVerse ?: onAddSuggestedVerse
+                                    onNavigateToVerse = onNavigateToVerse ?: onAddSuggestedVerse,
+                                    onQuickFollowUp = { followPrompt, depth ->
+                                        if (!isLoading) {
+                                            if (onQuickFollowUp != null) {
+                                                onQuickFollowUp(followPrompt, depth)
+                                            } else {
+                                                onSendMessage(followPrompt)
+                                            }
+                                        }
+                                    }
                                 )
                             }
 
@@ -599,9 +636,11 @@ fun BibleChatDialog(
 @Composable
 fun ChatMessageBubble(
     message: ChatMessage,
+    isLoading: Boolean = false,
     onCopy: () -> Unit,
     onNavigateToVerse: ((String) -> Unit)? = null,
-    onAddVerse: ((String) -> Unit)? = null
+    onAddVerse: ((String) -> Unit)? = null,
+    onQuickFollowUp: ((String, ResponseDepthPreference) -> Unit)? = null
 ) {
     val isUser = message.isUser
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -673,7 +712,64 @@ fun ChatMessageBubble(
                         )
                     }
 
-                    if (validCitations.isNotEmpty() && onVerseClick != null) {
+                    if (onQuickFollowUp != null) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            item {
+                                SuggestionChip(
+                                    onClick = {
+                                        onQuickFollowUp(
+                                            "Resume tu respuesta anterior de forma breve y directa (2 a 3 párrafos claros con la cita bíblica principal, manteniendo el rigor sin especulación).",
+                                            ResponseDepthPreference.BRIEF
+                                        )
+                                    },
+                                    enabled = !isLoading,
+                                    label = {
+                                        Text(
+                                            text = "⚡ Breve",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.5.sp)
+                                        )
+                                    },
+                                    modifier = Modifier.height(30.dp)
+                                )
+                            }
+                            item {
+                                SuggestionChip(
+                                    onClick = {
+                                        onQuickFollowUp(
+                                            "Profundiza en tu respuesta anterior con exégesis completa, contexto histórico-literario, niveles de certeza (Nivel 1 a Nivel 4) y fuentes académicas.",
+                                            ResponseDepthPreference.DEEP
+                                        )
+                                    },
+                                    enabled = !isLoading,
+                                    label = {
+                                        Text(
+                                            text = "🔎 Profundizar",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.5.sp)
+                                        )
+                                    },
+                                    modifier = Modifier.height(30.dp)
+                                )
+                            }
+                            if (validCitations.isNotEmpty() && onVerseClick != null) {
+                                items(validCitations) { cite ->
+                                    SuggestionChip(
+                                        onClick = { onVerseClick(cite) },
+                                        label = {
+                                            Text(
+                                                text = "📖 $cite",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 13.sp)
+                                            )
+                                        },
+                                        modifier = Modifier.height(30.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else if (validCitations.isNotEmpty() && onVerseClick != null) {
                         Spacer(modifier = Modifier.width(6.dp))
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),

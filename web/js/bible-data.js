@@ -994,16 +994,20 @@ async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, 
   };
 }
 
-async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, requestTopicTag = false, studyMode = "doctrinal") {
+async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, requestTopicTag = false, studyMode = "doctrinal", depthPreference = "auto") {
   const engine = (typeof window !== "undefined" && window.TheologicalKnowledgeEngine) ||
     (typeof globalThis !== "undefined" && globalThis.TheologicalKnowledgeEngine);
 
+  const effectiveDepth = engine
+    ? engine.resolveEffectiveDepth(userMessage, studyMode, depthPreference)
+    : "auto";
+
   const systemPrompt = engine
-    ? engine.buildMasterSystemPrompt(studyMode, requestTopicTag)
+    ? engine.buildMasterSystemPrompt(studyMode, requestTopicTag, effectiveDepth)
     : "Eres un Asistente especializado en investigación bíblica, exégesis, hermenéutica y teología protestante desde una perspectiva histórica arminiano-wesleyana. Responde en español con rigor bíblico y niveles de certeza.";
 
   const ragContext = engine
-    ? await engine.buildRagResearchContext(userMessage, chatHistory, studyMode)
+    ? await engine.buildRagResearchContext(userMessage, chatHistory, studyMode, depthPreference)
     : "";
 
   const modeLabel = engine ? engine.getStudyMode(studyMode).title : "Investigación Doctrinal";
@@ -1071,7 +1075,7 @@ async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, r
   }
 
   const offlineReply = engine
-    ? await engine.generateRigorousOfflineResponse(userMessage, studyMode)
+    ? await engine.generateRigorousOfflineResponse(userMessage, studyMode, depthPreference)
     : buildLocalTheologicalChatResponse(userMessage);
   return await cascadeTextReveal(offlineReply, onChunk);
 }

@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.bible.GeminiBibleChatService
+import com.example.data.bible.ResponseDepthPreference
 import com.example.data.bible.TheologicalKnowledgeEngine
 import com.example.data.bible.TheologicalStudyMode
 import kotlinx.coroutines.runBlocking
@@ -197,5 +198,90 @@ class TheologicalChatbotRigorousTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun adaptiveDepthResolution_distinguishesPunctualComplexBriefAndDeep() {
+        assertEquals(
+            ResponseDepthPreference.AUTO,
+            TheologicalKnowledgeEngine.resolveEffectiveDepth(
+                "¿Qué dice Salmos 23:1?",
+                TheologicalStudyMode.DOCTRINAL,
+                ResponseDepthPreference.AUTO
+            )
+        )
+        assertEquals(
+            ResponseDepthPreference.DEEP,
+            TheologicalKnowledgeEngine.resolveEffectiveDepth(
+                "¿Qué enseña la Biblia sobre la escatología?",
+                TheologicalStudyMode.DOCTRINAL,
+                ResponseDepthPreference.AUTO
+            )
+        )
+        assertEquals(
+            ResponseDepthPreference.BRIEF,
+            TheologicalKnowledgeEngine.resolveEffectiveDepth(
+                "Explícame 1 Pedro 3:18-20 pero sé breve",
+                TheologicalStudyMode.EXEGESIS,
+                ResponseDepthPreference.AUTO
+            )
+        )
+        assertEquals(
+            ResponseDepthPreference.BRIEF,
+            TheologicalKnowledgeEngine.resolveEffectiveDepth(
+                "En resumen qué enseña Mateo 24",
+                TheologicalStudyMode.DOCTRINAL,
+                ResponseDepthPreference.DEEP
+            )
+        )
+        assertEquals(
+            ResponseDepthPreference.DEEP,
+            TheologicalKnowledgeEngine.resolveEffectiveDepth(
+                "Profundiza en Salmos 23:1",
+                TheologicalStudyMode.DOCTRINAL,
+                ResponseDepthPreference.BRIEF
+            )
+        )
+
+        val pBrief = TheologicalKnowledgeEngine.buildMasterSystemPrompt(
+            TheologicalStudyMode.DOCTRINAL,
+            effectiveDepth = ResponseDepthPreference.BRIEF
+        )
+        val pAuto = TheologicalKnowledgeEngine.buildMasterSystemPrompt(
+            TheologicalStudyMode.DOCTRINAL,
+            effectiveDepth = ResponseDepthPreference.AUTO
+        )
+        val pDeep = TheologicalKnowledgeEngine.buildMasterSystemPrompt(
+            TheologicalStudyMode.DOCTRINAL,
+            effectiveDepth = ResponseDepthPreference.DEEP
+        )
+
+        assertTrue(pBrief.contains("MODO BREVE Y DIRECTO"))
+        assertTrue(pAuto.contains("PROFUNDIDAD ADAPTATIVA"))
+        assertTrue(pDeep.contains("desplegando el análisis completo"))
+    }
+
+    @Test
+    fun offlineResponse_respectsBriefAndDeepModesOnDossiers() = runBlocking {
+        val briefReply = GeminiBibleChatService.askBibleQuestion(
+            history = emptyList(),
+            userQuestion = "¿Qué enseña la Biblia sobre la escatología?",
+            studyMode = TheologicalStudyMode.DOCTRINAL,
+            depthPreference = ResponseDepthPreference.BRIEF,
+            forceOffline = true
+        )
+        val deepReply = GeminiBibleChatService.askBibleQuestion(
+            history = emptyList(),
+            userQuestion = "¿Qué enseña la Biblia sobre la escatología?",
+            studyMode = TheologicalStudyMode.DOCTRINAL,
+            depthPreference = ResponseDepthPreference.DEEP,
+            forceOffline = true
+        )
+
+        assertTrue(briefReply.text.contains("Modo Breve"))
+        assertTrue(briefReply.text.contains("Nivel 1"))
+        assertTrue(briefReply.text.contains("Profundizar"))
+        assertTrue(briefReply.text.length < deepReply.text.length)
+        assertTrue(deepReply.text.contains("Nivel 4"))
     }
 }

@@ -26,9 +26,35 @@
     }
   };
 
+  const DEPTH_MODES = {
+    auto: {
+      id: "auto",
+      label: "Auto",
+      chipLabel: "Auto",
+      subtitle: "Ajusta la extensión automáticamente según el tema"
+    },
+    brief: {
+      id: "brief",
+      label: "Breve",
+      chipLabel: "⚡ Breve",
+      subtitle: "Respuesta directa y concisa en 2 a 4 párrafos con cita RVR1960"
+    },
+    deep: {
+      id: "deep",
+      label: "Profundo",
+      chipLabel: "🔎 Profundo",
+      subtitle: "Estudio completo con exégesis, posturas históricas y Niveles 1–4"
+    }
+  };
+
   function getStudyMode(modeId) {
     const key = String(modeId || "doctrinal").trim().toLowerCase();
     return STUDY_MODES[key] || STUDY_MODES.doctrinal;
+  }
+
+  function getDepthMode(depthId) {
+    const key = String(depthId || "auto").trim().toLowerCase();
+    return DEPTH_MODES[key] || DEPTH_MODES.auto;
   }
 
   function normalizeForMatch(raw) {
@@ -663,8 +689,44 @@
     return null;
   }
 
-  async function buildRagResearchContext(userQuestion, recentHistory, modeId) {
+  const BRIEF_CUES = [
+    "se breve", "en breve", "resumido", "resume", "resumen", "en resumen",
+    "respuesta corta", "en pocas palabras", "breve", "corto", "corta",
+    "concreto", "directo al grano"
+  ];
+
+  const DEEP_CUES = [
+    "profundiza", "profundizar", "en detalle", "a fondo", "estudio completo",
+    "mas detalle", "amplia", "ampliar", "extenso", "analisis profundo",
+    "exegesis completa"
+  ];
+
+  function resolveEffectiveDepth(question, modeId = "doctrinal", preferredDepth = "auto") {
     const mode = getStudyMode(modeId);
+    const pref = getDepthMode(preferredDepth);
+    const norm = normalizeForMatch(question);
+
+    if (norm) {
+      if (BRIEF_CUES.some(cue => new RegExp(`\\b${cue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(norm))) {
+        return "brief";
+      }
+      if (DEEP_CUES.some(cue => new RegExp(`\\b${cue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(norm))) {
+        return "deep";
+      }
+    }
+    if (pref.id !== "auto") {
+      return pref.id;
+    }
+    if (mode.id !== "doctrinal" || matchDossiers(question).length > 0) {
+      return "deep";
+    }
+    return "auto";
+  }
+
+  async function buildRagResearchContext(userQuestion, recentHistory, modeId, depthPreference = "auto") {
+    const mode = getStudyMode(modeId);
+    const effectiveDepth = resolveEffectiveDepth(userQuestion, mode.id, depthPreference);
+    const depthObj = getDepthMode(effectiveDepth);
     const recentSlice = Array.isArray(recentHistory) ? recentHistory.slice(-2).map(m => m.text || "") : [];
     const combinedSearch = recentSlice.concat([userQuestion || ""]).join(" ");
 
@@ -703,6 +765,7 @@
 
     let out = `[EXPEDIENTE DE INVESTIGACIÓN BÍBLICA, EXEGÉTICA Y DOCUMENTAL VERIFICADO (RAG)]\n`;
     out += `Modo de trabajo activo: ${mode.title} (${mode.subtitle}).\n`;
+    out += `Profundidad de respuesta resuelta: ${depthObj.label} (${depthObj.subtitle}).\n`;
     if (explicitAudit.invalidReferences.length > 0) {
       out += `ALERTA CRÍTICA DE VALIDACIÓN: El usuario mencionó referencias inexistentes en el canon RVR1960 (${explicitAudit.invalidReferences.join(", ")}). Señálalo con respeto y corrige la cita antes de exponer.\n`;
     }
@@ -741,11 +804,18 @@
     return out;
   }
 
-  function buildMasterSystemPrompt(modeId, requestTopicTag = false) {
+  function buildMasterSystemPrompt(modeId, requestTopicTag = false, effectiveDepth = "auto") {
     const mode = getStudyMode(modeId);
+    const resolvedDepth = getDepthMode(effectiveDepth).id;
     let modeSpecificFormat = "";
 
-    if (mode.id === "exegesis") {
+    if (resolvedDepth === "brief") {
+      modeSpecificFormat =
+        `IX. FORMATO DE RESPUESTA ACTIVO — MODO BREVE Y DIRECTO\n` +
+        `Responde de forma clara, concisa y rigurosa en 2 a 4 párrafos breves (o viñetas cortas), sin desplegar las 7 u 8 secciones numeradas completas:\n` +
+        `1. Ve directo al núcleo de la consulta citando el pasaje exacto en Reina-Valera 1960 dentro de su contexto.\n` +
+        `2. Si el tema implica interpretaciones debatidas o silencio bíblico, acláralo en una oración honesta con su nivel de certeza (sin presentar especulaciones ni hipótesis discutidas como enseñanza explícita).`;
+    } else if (mode.id === "exegesis") {
       modeSpecificFormat =
         `IX. FORMATO DE RESPUESTA ACTIVO — MODO 1: EXÉGESIS PROFUNDA\n` +
         `Organiza tu estudio con claridad pedagógica en estas secciones numeradas (adaptando la extensión si el pasaje es sencillo):\n` +
@@ -767,10 +837,24 @@
         `5. Comparación justa con otras tradiciones protestantes (como la reformada/calvinista, sin crear oposiciones artificiales ni caricaturas)\n` +
         `6. Conclusión doctrinal y clasificación obligatoria por niveles de certeza (Nivel 1, Nivel 2, Nivel 3, Nivel 4 y límites de la revelación)\n` +
         `7. Fuentes primarias y secundarias de referencia`;
+    } else if (resolvedDepth === "auto") {
+      modeSpecificFormat =
+        `IX. FORMATO DE RESPUESTA ACTIVO — MODO 2: INVESTIGACIÓN DOCTRINAL (PROFUNDIDAD ADAPTATIVA)\n` +
+        `Evalúa primero la naturaleza de la consulta antes de elegir la extensión:\n` +
+        `• Si la pregunta es puntual, fáctica, devocional o pastoral sencilla: responde de manera directa y concisa en 2 a 4 párrafos claros con citas exactas de Reina-Valera 1960 en su contexto y pleno rigor anti-especulación, sin forzar encabezados ni las 8 secciones numeradas.\n` +
+        `• Si la pregunta aborda una doctrina amplia, escatología, un pasaje difícil o controversias teológicas entre cristianos: despliega automáticamente la estructura doctrinal completa:\n` +
+        `1. Tema de investigación y textos bíblicos principales (contextualizados, no solo enumerados)\n` +
+        `2. Contexto histórico, cultural y género literario (narrativa, poesía, parábola, epístola, profecía o apocalíptica)\n` +
+        `3. Exégesis, análisis lingüístico relevante y relaciones intertextuales\n` +
+        `4. Desarrollo en la teología bíblica (progreso de la revelación en AT y NT sin anacronismos)\n` +
+        `5. Interpretaciones históricas y evaluación ecuánime de sus argumentos y dificultades\n` +
+        `6. Marco protestante arminiano-wesleyano histórico (cuando sea pertinente al tema, sin forzar temas no distintivos)\n` +
+        `7. Conclusión doctrinal clasificada por la escala obligatoria de certeza (Nivel 1: Enseñanza explícita; Nivel 2: Deducción teológica sólida; Nivel 3: Interpretación plausible; Nivel 4: Hipótesis especulativa / Lo que la Biblia no revela con certeza)\n` +
+        `8. Fuentes léxicas, exegéticas e históricas de respaldo`;
     } else {
       modeSpecificFormat =
         `IX. FORMATO DE RESPUESTA ACTIVO — MODO 2: INVESTIGACIÓN DOCTRINAL\n` +
-        `Organiza las respuestas doctrinales con rigor y claridad (adaptando con sobriedad la extensión cuando la consulta sea sencilla o pastoral):\n` +
+        `Organiza las respuestas doctrinales con rigor y claridad (desplegando el análisis completo):\n` +
         `1. Tema de investigación y textos bíblicos principales (contextualizados, no solo enumerados)\n` +
         `2. Contexto histórico, cultural y género literario (narrativa, poesía, parábola, epístola, profecía o apocalíptica)\n` +
         `3. Exégesis, análisis lingüístico relevante y relaciones intertextuales\n` +
@@ -830,8 +914,9 @@
     );
   }
 
-  async function generateRigorousOfflineResponse(question, modeId = "doctrinal") {
+  async function generateRigorousOfflineResponse(question, modeId = "doctrinal", depthPreference = "auto") {
     const mode = getStudyMode(modeId);
+    const effectiveDepth = resolveEffectiveDepth(question, mode.id, depthPreference);
     const dossiers = matchDossiers(question);
     const lexicals = matchLexicalEntries(question);
 
@@ -840,6 +925,25 @@
       const prioritizedRefs = Array.from(new Set(
         auditCitationsInText(question).validReferences.concat(primary.keyPassages)
       ));
+
+      if (effectiveDepth === "brief") {
+        const firstPass = prioritizedRefs[0] ? await lookupRvr1960PassageText(prioritizedRefs[0]) : null;
+        let briefOut = `Modo Breve • ${mode.title} (Resumen Verificado Offline)\n\n`;
+        briefOut += `${primary.title}\n`;
+        if (firstPass) {
+          briefOut += `• Pasaje clave (${firstPass.label}, RVR1960): «${firstPass.text}»\n\n`;
+        } else {
+          briefOut += `• Pasajes clave: ${prioritizedRefs.slice(0, 3).join(", ")}\n\n`;
+        }
+        briefOut += `Nivel 1 (Enseñanza explícita): ${primary.level1Explicit[0] || ""}\n`;
+        const debateOrLimit = primary.level3PlausiblePositions[0] || primary.level4SpeculativeOrSilence[0];
+        if (debateOrLimit) {
+          briefOut += `Cautela exegética: ${debateOrLimit}\n`;
+        }
+        briefOut += `\nSi deseas exégesis completa, contexto histórico-léxico y todos los niveles de certeza (Nivel 1–4), toca «Profundizar».`;
+        return briefOut.trim();
+      }
+
       const samplePassages = [];
       for (const ref of prioritizedRefs.slice(0, 3)) {
         const p = await lookupRvr1960PassageText(ref);
@@ -900,9 +1004,12 @@
 
   const exportedEngine = {
     STUDY_MODES,
+    DEPTH_MODES,
     LEXICAL_CORPUS,
     DOCTRINAL_DOSSIERS,
     getStudyMode,
+    getDepthMode,
+    resolveEffectiveDepth,
     normalizeForMatch,
     validateReference,
     auditCitationsInText,

@@ -98,6 +98,7 @@ fun HomeScreen(
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val isChatLoading by viewModel.isChatLoading.collectAsStateWithLifecycle()
     val chatStudyMode by viewModel.chatStudyMode.collectAsStateWithLifecycle()
+    val chatDepthPreference by viewModel.chatDepthPreference.collectAsStateWithLifecycle()
     val isGeneratingContext by viewModel.isGeneratingContext.collectAsStateWithLifecycle()
     val readerUiState by readerViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -440,6 +441,11 @@ fun HomeScreen(
             isLoading = isChatLoading,
             selectedMode = chatStudyMode,
             onSelectMode = { mode -> viewModel.setChatStudyMode(mode) },
+            selectedDepth = chatDepthPreference,
+            onSelectDepth = { depth -> viewModel.setChatDepthPreference(depth) },
+            onQuickFollowUp = { question, depth ->
+                viewModel.sendBibleChatMessage(question, overrideDepth = depth)
+            },
             onSendMessage = { question ->
                 viewModel.sendBibleChatMessage(question)
             },

@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.bible.ChatMessage
 import com.example.data.bible.GeminiBibleChatService
+import com.example.data.bible.ResponseDepthPreference
 import com.example.data.bible.TheologicalKnowledgeEngine
 import com.example.data.bible.TheologicalStudyMode
 import com.example.data.bible.BibleContextEngine
@@ -137,6 +138,9 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _chatStudyMode = MutableStateFlow(TheologicalStudyMode.DOCTRINAL)
     val chatStudyMode: StateFlow<TheologicalStudyMode> = _chatStudyMode.asStateFlow()
+
+    private val _chatDepthPreference = MutableStateFlow(ResponseDepthPreference.AUTO)
+    val chatDepthPreference: StateFlow<ResponseDepthPreference> = _chatDepthPreference.asStateFlow()
 
     private val _isInitialLoadPending = MutableStateFlow(true)
 
@@ -983,11 +987,16 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         _chatStudyMode.value = mode
     }
 
-    fun sendBibleChatMessage(question: String) {
+    fun setChatDepthPreference(depth: ResponseDepthPreference) {
+        _chatDepthPreference.value = depth
+    }
+
+    fun sendBibleChatMessage(question: String, overrideDepth: ResponseDepthPreference? = null) {
         val text = question.trim()
         if (text.isBlank() || _isChatLoading.value) return
 
         val activeMode = _chatStudyMode.value
+        val activeDepthPref = overrideDepth ?: _chatDepthPreference.value
         val userMessage = ChatMessage(text = text, isUser = true, studyMode = activeMode)
         val currentHistory = _chatMessages.value
         _chatMessages.value = currentHistory + userMessage
@@ -1015,11 +1024,11 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                         val remaining = targetLen - displayedText.length
                         // Dynamically catch up if incoming chunk is large, while keeping motion silky smooth
                         val step = when {
-                            remaining > 250 -> 10
-                            remaining > 120 -> 6
-                            remaining > 60 -> 4
-                            remaining > 20 -> 2
-                            else -> 1
+                            remaining > 250 -> 24
+                            remaining > 120 -> 14
+                            remaining > 60 -> 8
+                            remaining > 20 -> 4
+                            else -> 2
                         }
                         val nextLen = (displayedText.length + step).coerceAtMost(targetLen)
                         val chunkToAppend = synchronized(fullTargetText) {
@@ -1070,6 +1079,7 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                     userQuestion = text,
                     requestTopicTag = needsAiTopic,
                     studyMode = activeMode,
+                    depthPreference = activeDepthPref,
                     context = getApplication(),
                     onChunk = { chunk ->
                         val cleanChunk = chunk.replace("*", "").replace("#", "")
