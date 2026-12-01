@@ -994,10 +994,11 @@ async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, 
   };
 }
 
-async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, requestTopicTag = false, studyMode = "doctrinal", depthPreference = "auto") {
+async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, requestTopicTag = false, studyMode = "auto", depthPreference = "auto") {
   const engine = (typeof window !== "undefined" && window.TheologicalKnowledgeEngine) ||
     (typeof globalThis !== "undefined" && globalThis.TheologicalKnowledgeEngine);
 
+  if (engine && engine.resolveStudyMode) studyMode = engine.resolveStudyMode(userMessage, studyMode);
   const effectiveDepth = engine
     ? engine.resolveEffectiveDepth(userMessage, studyMode, depthPreference)
     : "auto";

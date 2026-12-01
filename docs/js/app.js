@@ -106,8 +106,6 @@ document.addEventListener("DOMContentLoaded", () => {
     audioSpeed: 1.0,
 
     // Historial de Chat IA y Modo de Investigación Teológica
-    chatStudyMode: localStorage.getItem("bv_chat_study_mode") || "doctrinal",
-    chatDepthPreference: localStorage.getItem("bv_chat_depth_pref") || "auto",
     chatMessages: JSON.parse(localStorage.getItem("bv_chat_history") || "[]")
   };
 
@@ -3632,56 +3630,12 @@ document.addEventListener("DOMContentLoaded", () => {
   const aiChatModal = document.getElementById("ai-chat-modal");
   const aiMessagesEl = document.getElementById("ai-chat-messages");
   const aiInput = document.getElementById("ai-chat-input");
-  const aiStudyModeDescEl = document.getElementById("ai-study-mode-desc");
-
-  function syncChatStudyModeUi() {
-    const engine = window.TheologicalKnowledgeEngine;
-    const modeObj = engine ? engine.getStudyMode(state.chatStudyMode) : {
-      id: "doctrinal",
-      title: "Investigación Doctrinal",
-      subtitle: "Teología bíblica, comparación de posturas y niveles de certeza"
-    };
-    state.chatStudyMode = modeObj.id;
-    document.querySelectorAll(".ai-mode-chip").forEach(btn => {
-      btn.classList.toggle("active", btn.dataset.mode === modeObj.id);
-    });
-    if (aiStudyModeDescEl) {
-      aiStudyModeDescEl.textContent = modeObj.subtitle;
-    }
-  }
-
-  function syncChatDepthModeUi() {
-    const engine = window.TheologicalKnowledgeEngine;
-    const depthObj = engine ? engine.getDepthMode(state.chatDepthPreference) : { id: "auto" };
-    state.chatDepthPreference = depthObj.id;
-    document.querySelectorAll(".ai-depth-chip").forEach(btn => {
-      btn.classList.toggle("active", btn.dataset.depth === depthObj.id);
-    });
-  }
-
-  document.querySelectorAll(".ai-mode-chip").forEach(btn => {
-    btn.addEventListener("click", () => {
-      state.chatStudyMode = btn.dataset.mode || "doctrinal";
-      localStorage.setItem("bv_chat_study_mode", state.chatStudyMode);
-      syncChatStudyModeUi();
-    });
-  });
-  document.querySelectorAll(".ai-depth-chip").forEach(btn => {
-    btn.addEventListener("click", () => {
-      state.chatDepthPreference = btn.dataset.depth || "auto";
-      localStorage.setItem("bv_chat_depth_pref", state.chatDepthPreference);
-      syncChatDepthModeUi();
-    });
-  });
-  syncChatStudyModeUi();
-  syncChatDepthModeUi();
-
   function renderChatMessages() {
     if (!aiMessagesEl) return;
     if (state.chatMessages.length === 0) {
       state.chatMessages.push({
         isUser: false,
-        text: "¡Gracia y paz! Soy tu Asistente de Investigación Bíblica y Teológica. Elige arriba un modo de estudio (Investigación Doctrinal, Exégesis Profunda o Evaluación Wesleyana) y consulta cualquier pasaje o doctrina con rigor exegético y niveles explícitos de certeza (Nivel 1 a Nivel 4)."
+        text: "¡Gracia y paz! Soy tu Asistente de Investigación Bíblica y Teológica. Pregúntame sobre cualquier pasaje o doctrina: adapto la extensión y el enfoque a tu pregunta, con rigor exegético y niveles explícitos de certeza (Nivel 1 a Nivel 4)."
       });
     }
 
@@ -3954,8 +3908,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const needsAiTopic = !prevHistory.some(m => m.inferredTopic && m.inferredTopic.trim()) &&
       !matchLocalChatDictionaryTopic(prevHistory.filter(m => m.isUser).map(m => m.text).concat(clean).join(" "));
 
-    const activeStudyMode = state.chatStudyMode || "doctrinal";
-    const effectivePrefDepth = overrideDepth || state.chatDepthPreference || "auto";
+    const activeStudyMode = "auto";
+    const effectivePrefDepth = overrideDepth || "auto";
     state.chatMessages.push({ isUser: true, text: clean, studyMode: activeStudyMode });
     aiInput.value = "";
     renderChatMessages();
@@ -4248,10 +4202,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         ensureSpace(34);
         const labelY = currentY + 10;
-        const modeTitle = window.TheologicalKnowledgeEngine
-          ? window.TheologicalKnowledgeEngine.getStudyMode(msg.studyMode || "doctrinal").title.toUpperCase()
-          : "INVESTIGACIÓN DOCTRINAL";
-        drawText(`RESPUESTA TEOLÓGICA • ${modeTitle}`, margin + 10, labelY, "F2", 8.5, COLOR_GOLD);
+        drawText("RESPUESTA TEOLÓGICA", margin + 10, labelY, "F2", 8.5, COLOR_GOLD);
         currentY = labelY + 14;
 
         const rawLines = (msg.text || "").replace(/\r\n/g, "\n").split("\n");
