@@ -652,7 +652,29 @@ document.addEventListener("DOMContentLoaded", () => {
     const ctxEl = document.getElementById("detail-verse-context");
     ctxEl.textContent = "⏳ Generando análisis exegético, histórico y teológico...";
     const parsed = parseBibleReference(v.reference) || { bookName: v.book, chapter: 1, startVerse: 1 };
-    const res = await generateVerseExegesisWithAI(parsed.bookName, parsed.chapter, parsed.startVerse, v.text, state.version);
+    const effectiveVersion = v.bibleVersion || state.version || "RVR1960";
+    let surroundingContext = "";
+    if (parsed && parsed.bookId) {
+      try {
+        const chData = await fetchChapterVerses(effectiveVersion, parsed.bookId, parsed.chapter);
+        const startV = parsed.startVerse || 1;
+        const endV = parsed.endVerse || startV;
+        surroundingContext = (chData?.verses || [])
+          .filter(x => (x.verse < startV || x.verse > endV) && x.verse >= startV - 2 && x.verse <= endV + 2)
+          .sort((a, b) => a.verse - b.verse)
+          .map(x => `(${x.verse}) ${x.text}`)
+          .join("\n");
+      } catch {}
+    }
+    const res = await generateVerseExegesisWithAI(
+      parsed.bookName,
+      parsed.chapter,
+      parsed.endVerse && parsed.endVerse > parsed.startVerse ? `${parsed.startVerse}-${parsed.endVerse}` : parsed.startVerse,
+      v.text,
+      effectiveVersion,
+      null,
+      surroundingContext
+    );
     const cleanContext = cleanAiMarkdownToPlainText(res.text);
     v.context = cleanContext;
     v._edited = true;

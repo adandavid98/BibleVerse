@@ -581,12 +581,35 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                 val chapter = cvParts.getOrNull(0)?.filter { it.isDigit() }?.toIntOrNull() ?: 1
                 val verse = cvParts.getOrNull(1) ?: "1"
 
+                val surroundingContext = runCatching {
+                    val target = com.example.data.bible.BibleCatalog.resolveVerseReference(book, chapterVerse, current.reference)
+                    if (target != null) {
+                        val verForContext = if (com.example.data.bible.OfflineBibleManager.isAssetVersion(current.bibleVersion)) {
+                            current.bibleVersion
+                        } else {
+                            "RVR1960"
+                        }
+                        com.example.data.bible.OfflineBibleManager.getVerses(
+                            context = getApplication(),
+                            bookId = target.bookId,
+                            chapter = target.chapter,
+                            version = verForContext
+                        )
+                            .filter { it.verseNumber !in target.startVerse..target.endVerse && it.verseNumber in (target.startVerse - 2)..(target.endVerse + 2) }
+                            .sortedBy { it.verseNumber }
+                            .joinToString("\n") { "(${it.verseNumber}) ${it.text}" }
+                    } else {
+                        ""
+                    }
+                }.getOrDefault("")
+
                 val result = GeminiVerseContextService.explainVersesStream(
                     book = book,
                     chapter = chapter,
                     verseRange = verse,
                     verseText = current.text.removeSurrounding("«", "»"),
                     bibleVersion = current.bibleVersion,
+                    surroundingContext = surroundingContext,
                     onChunk = { chunk ->
                         val cleanChunk = chunk.replace("*", "").replace("#", "")
                         synchronized(fullTargetText) {
