@@ -306,7 +306,10 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
         // Update selected verse if currently open in detail dialog
         val updatedDetail = if (currentDetail != null) {
-            allVerses.find { it.id == currentDetail.id } ?: currentDetail
+            val fromDb = allVerses.find { it.id == currentDetail.id }
+            if (fromDb != null) {
+                if (_isGeneratingContext.value) fromDb.copy(context = currentDetail.context) else fromDb
+            } else currentDetail
         } else null
 
         BibleUiState(

@@ -30,13 +30,12 @@ object GeminiVerseContextService {
     private const val TAG = "GeminiContextService"
     // Gemini free-tier models — prioritizing fast low-latency models for instant response
     val FREE_TIER_MODELS = listOf(
-        "gemini-3-flash-preview",
+        "gemini-flash-lite-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
         "gemini-3.1-flash-lite-preview",
         "gemini-flash-latest",
-        "gemini-flash-lite-latest",
-        "gemini-3.1-flash-lite",
-        "gemini-3.6-flash",
-        "gemini-3.5-flash-lite",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash"
     )
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -51,9 +50,9 @@ object GeminiVerseContextService {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
             .build()
     }
 

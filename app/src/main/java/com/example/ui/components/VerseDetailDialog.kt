@@ -127,7 +127,10 @@ fun VerseDetailDialog(
         }
     }
     var editText by remember(verse.id, isEditingVerse) { mutableStateOf(resolvedText.removeSurrounding("«", "»")) }
-    val resolvedContext = remember(verse.id, verse.context, resolvedText) {
+    val resolvedContext = remember(verse.id, verse.context, resolvedText, isEnrichingAi) {
+        if (isEnrichingAi) {
+            return@remember verse.context
+        }
         val ctxTrim = verse.context.trim()
         val txtClean = resolvedText.replace("«", "").replace("»", "").replace("\"", "").trim()
         val ctxClean = ctxTrim.replace("«", "").replace("»", "").replace("\"", "").trim()

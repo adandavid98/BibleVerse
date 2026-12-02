@@ -672,7 +672,9 @@ document.addEventListener("DOMContentLoaded", () => {
       parsed.endVerse && parsed.endVerse > parsed.startVerse ? `${parsed.startVerse}-${parsed.endVerse}` : parsed.startVerse,
       v.text,
       effectiveVersion,
-      null,
+      partialText => {
+        ctxEl.textContent = cleanAiMarkdownToPlainText(partialText);
+      },
       surroundingContext
     );
     const cleanContext = cleanAiMarkdownToPlainText(res.text);
