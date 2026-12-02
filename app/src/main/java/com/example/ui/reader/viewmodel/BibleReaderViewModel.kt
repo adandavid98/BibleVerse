@@ -610,6 +610,13 @@ class BibleReaderViewModel(
         val version = _uiState.value.preferences.bibleVersion
         val citation = formatVerseQuotationUseCase.formatCitationOnly(selected, version)
         val sortedVerseNumbers = selected.map { it.verseNumber }
+        val selectedSet = sortedVerseNumbers.toSet()
+        val firstSelected = sortedVerseNumbers.first()
+        val lastSelected = sortedVerseNumbers.last()
+        val surroundingContext = _uiState.value.verses
+            .filter { !selectedSet.contains(it.verseNumber) && it.verseNumber in (firstSelected - 2)..(lastSelected + 2) }
+            .sortedBy { it.verseNumber }
+            .joinToString("\n") { "(${it.verseNumber}) ${com.example.data.bible.OfflineBibleManager.cleanVerseText(it.text)}" }
         val rangeStr = if (sortedVerseNumbers.size == 1) {
             sortedVerseNumbers.first().toString()
         } else {
@@ -679,6 +686,7 @@ class BibleReaderViewModel(
                     verseRange = rangeStr,
                     verseText = combinedText,
                     bibleVersion = version,
+                    surroundingContext = surroundingContext,
                     onChunk = { chunk ->
                         val cleanChunk = chunk.replace("*", "").replace("#", "")
                         synchronized(fullTargetText) {

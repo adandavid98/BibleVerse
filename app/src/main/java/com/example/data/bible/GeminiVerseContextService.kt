@@ -91,7 +91,7 @@ object GeminiVerseContextService {
 
         // 2. Query Gemini free tier models with automatic fallback across models
         val prompt = buildString {
-            append("Eres un erudito bíblico y teólogo con profundo conocimiento histórico, doctrinal y exegético. ")
+            append("Eres un erudito bíblico y pastor fiel a las Escrituras. ")
             append("Proporciona una síntesis contextual rigurosa, clara y edificante para el siguiente pasaje bíblico:\n\n")
             append("Cita Bíblica: $reference\n")
             append("Versión de traducción: $bibleVersion\n")
@@ -100,11 +100,11 @@ object GeminiVerseContextService {
             } else {
                 append("\n")
             }
-            append("Redacta un texto fluido y directo en español (máximo 2 a 3 párrafos breves, sin encabezados en negrita ni viñetas markdown) que explique de forma natural:\n")
-            append("1. Contexto histórico y autor original (quién escribió, época y circunstancias del destinatario).\n")
-            append("2. Significado teológico esencial del pasaje dentro de las Escrituras.\n")
-            append("3. Aplicación moral y devocional para la vida del creyente hoy.\n\n")
-            append("Mantén un tono respetuoso, edificante, neutro e interdenominacional.")
+            append("Instrucciones estrictas de fidelidad exegética y formato:\n")
+            append("1. Escribe exactamente DOS párrafos breves en español en prosa limpia y fluida (sin títulos, encabezados, emojis, asteriscos ni viñetas markdown).\n")
+            append("2. Primer párrafo (Contexto histórico y literario): ubica quién escribe o habla, a quién va dirigido, la época y el género literario del pasaje, sin inventar datos históricos ni detalles ausentes del texto.\n")
+            append("3. Segundo párrafo (Significado fiel al texto y aplicación pastoral viva): explica lo que el pasaje enseña realmente en su argumento bíblico (sin llenar silencios bíblicos con especulaciones ni presentar posturas debatidas entre cristianos como hechos cerrados; acláralo con sobriedad si aplica), y cierra con una aplicación práctica, cálida y esperanzadora que nazca directamente del sentido real del versículo.\n")
+            append("4. Mantén un tono respetuoso, pastoral, riguroso e interdenominacional.")
         }
 
         val requestJson = JSONObject().apply {
@@ -120,7 +120,7 @@ object GeminiVerseContextService {
             put("contents", contentsArray)
 
             val configObj = JSONObject().apply {
-                put("temperature", 0.3)
+                put("temperature", 0.2)
                 put("maxOutputTokens", 1500)
             }
             put("generationConfig", configObj)
@@ -211,6 +211,7 @@ object GeminiVerseContextService {
         verseText: String,
         bibleVersion: String = "RVR1960",
         forceLocalOnly: Boolean = false,
+        surroundingContext: String = "",
         onChunk: suspend (String) -> Unit
     ): ContextGenerationResult = withContext(Dispatchers.IO) {
         val reference = if (verseRange.isBlank()) "$book $chapter".trim() else "$book $chapter:$verseRange".trim()
@@ -234,22 +235,26 @@ object GeminiVerseContextService {
         }
 
         val systemInstruction = """
-Eres un erudito y pedagogo bíblico cristiano. Tu tarea es explicar pasajes de las Sagradas Escrituras de forma clara, edificante y directa.
-Instrucciones estrictas de formato y extensión:
+Eres un erudito bíblico y pastor fiel a las Sagradas Escrituras. Tu tarea es explicar pasajes bíblicos combinando rigor exegético con una aplicación pastoral viva y práctica para la lectura diaria.
+Instrucciones estrictas de formato, extensión y fidelidad textual:
 1. Escribe exactamente DOS párrafos breves en español.
-2. NO uses títulos, encabezados, asteriscos ni formato markdown. Solo prosa limpia y fluida.
-3. Primer párrafo (Contexto histórico y literario): explica quién escribe o habla, a quién va dirigido, contexto de la época y qué sucede en la escena.
-4. Segundo párrafo (Significado teológico y aplicación práctica): explica el sentido espiritual del pasaje, resolviendo términos difíciles y su aplicación viva para hoy.
-5. Mantén un tono respetuoso, pastoral, riguroso e interdenominacional.
+2. NO uses títulos, encabezados, emojis, asteriscos ni formato markdown. Solo prosa limpia y fluida.
+3. Primer párrafo (Contexto histórico, literario e inmediato): explica quién escribe o habla, a quién va dirigido, la época, el género literario (epístola, parábola, salmo, relato, profecía) y el hilo argumental o escena del capítulo usando el contexto inmediato provisto, sin inventar datos históricos, culturales ni detalles ausentes del texto.
+4. Segundo párrafo (Explicación fiel al texto y aplicación pastoral viva): explica el significado central que el pasaje enseña realmente (aclarando términos clave o alusiones bíblicas directas) y cierra con una aplicación cálida, esperanzadora y práctica para la vida diaria del creyente que nazca directamente de esa verdad textual —evitando clichés devocionales genéricos desconectados del argumento del pasaje—.
+5. Control estricto anti-especulación: nunca afirmes más de lo que el texto dice, no llenes silencios bíblicos con suposiciones, no conviertas parábolas ni lenguaje simbólico/apocalíptico en mapas literales, y cuando algún detalle sea legítimamente debatido entre cristianos serios (por ejemplo: cronologías mileniales, 1 Pedro 3:19, Lucas 16, Efesios 4:9 o Apocalipsis 20), indícalo brevemente con sobriedad sin presentar una postura debatida como hecho indiscutible.
+6. Mantén un tono respetuoso, pastoral, riguroso e interdenominacional.
 """.trimIndent()
 
         val userMessage = buildString {
             append("Cita Bíblica: $reference\n")
             append("Versión: $bibleVersion\n")
             if (verseText.isNotBlank()) {
-                append("Texto: \"$verseText\"")
+                append("Texto: \"$verseText\"\n")
             }
-        }
+            if (surroundingContext.isNotBlank()) {
+                append("Contexto inmediato del capítulo:\n$surroundingContext")
+            }
+        }.trimEnd()
 
         val fullAccumulatedText = StringBuilder()
 
@@ -278,8 +283,8 @@ Instrucciones estrictas de formato y extensión:
                     put("systemInstruction", systemInstructionObj)
 
                     val configObj = JSONObject().apply {
-                        put("temperature", 0.3)
-                        put("maxOutputTokens", 500)
+                        put("temperature", 0.2)
+                        put("maxOutputTokens", 650)
                         if (modelName.contains("gemini-3-flash")) {
                             put("thinkingConfig", JSONObject().apply {
                                 put("thinkingBudget", 0)
@@ -397,7 +402,8 @@ Instrucciones estrictas de formato y extensión:
         verseRange: String,
         verseText: String,
         bibleVersion: String = "RVR1960",
-        forceLocalOnly: Boolean = false
+        forceLocalOnly: Boolean = false,
+        surroundingContext: String = ""
     ): ContextGenerationResult {
         return explainVersesStream(
             book = book,
@@ -406,6 +412,7 @@ Instrucciones estrictas de formato y extensión:
             verseText = verseText,
             bibleVersion = bibleVersion,
             forceLocalOnly = forceLocalOnly,
+            surroundingContext = surroundingContext,
             onChunk = { /* no-op */ }
         )
     }

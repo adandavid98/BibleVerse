@@ -964,17 +964,36 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
   return null;
 }
 
-async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, version = "RVR1960", onChunk = null) {
+async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, version = "RVR1960", onChunk = null, surroundingContext = "") {
   const reference = `${bookName} ${chapter}:${verse}`;
-  const prompt =
-    `Eres un erudito bíblico y teólogo con profundo conocimiento histórico, doctrinal y exegético. ` +
-    `Proporciona una síntesis contextual rigurosa, clara y edificante para el siguiente pasaje bíblico:\n\n` +
-    `Cita Bíblica: ${reference} (${version})\n` +
-    `Texto bíblico: "${verseText}"\n\n` +
-    `Estructura tu respuesta en 3 secciones breves y claras:\n` +
-    `📜 CONTEXTO HISTÓRICO Y LITERARIO (autor, época y destinatario original)\n` +
-    `✝️ EXÉGESIS Y SIGNIFICADO TEOLÓGICO (enseñanza doctrinal y cristocéntrica)\n` +
-    `🕊️ APLICACIÓN PRÁCTICA HOY (enseñanza devocional para la vida del creyente)`;
+  const systemInstruction = [
+    "Eres un erudito bíblico y pastor fiel a las Sagradas Escrituras. Tu tarea es explicar pasajes bíblicos combinando rigor exegético con una aplicación pastoral viva y práctica para la lectura diaria.",
+    "Instrucciones estrictas de formato, extensión y fidelidad textual:",
+    "1. Escribe exactamente DOS párrafos breves en español.",
+    "2. NO uses títulos, encabezados, emojis, asteriscos ni formato markdown. Solo prosa limpia y fluida.",
+    "3. Primer párrafo (Contexto histórico, literario e inmediato): explica quién escribe o habla, a quién va dirigido, la época, el género literario (epístola, parábola, salmo, relato, profecía) y el hilo argumental o escena del capítulo usando el contexto inmediato provisto, sin inventar datos históricos, culturales ni detalles ausentes del texto.",
+    "4. Segundo párrafo (Explicación fiel al texto y aplicación pastoral viva): explica el significado central que el pasaje enseña realmente (aclarando términos clave o alusiones bíblicas directas) y cierra con una aplicación cálida, esperanzadora y práctica para la vida diaria del creyente que nazca directamente de esa verdad textual —evitando clichés devocionales genéricos desconectados del argumento del pasaje—.",
+    "5. Control estricto anti-especulación: nunca afirmes más de lo que el texto dice, no llenes silencios bíblicos con suposiciones, no conviertas parábolas ni lenguaje simbólico/apocalíptico en mapas literales, y cuando algún detalle sea legítimamente debatido entre cristianos serios (por ejemplo: cronologías mileniales, 1 Pedro 3:19, Lucas 16, Efesios 4:9 o Apocalipsis 20), indícalo brevemente con sobriedad sin presentar una postura debatida como hecho indiscutible.",
+    "6. Mantén un tono respetuoso, pastoral, riguroso e interdenominacional."
+  ].join("\n");
+
+  let userPrompt = `Cita Bíblica: ${reference}\nVersión: ${version}`;
+  if (verseText && String(verseText).trim()) {
+    userPrompt += `\nTexto: "${String(verseText).trim()}"`;
+  }
+  if (surroundingContext && String(surroundingContext).trim()) {
+    userPrompt += `\nContexto inmediato del capítulo:\n${String(surroundingContext).trim()}`;
+  }
+
+  const cleanExplanationProse = (raw) => (raw || "")
+    .replace(/^#+\s*/gm, "")
+    .replace(/\*\*/g, "")
+    .replace(/\*/g, "")
+    .trim();
+
+  const wrappedOnChunk = onChunk
+    ? (partial) => onChunk(cleanExplanationProse(partial))
+    : null;
 
   // 1. Intentar streaming directo si hay clave integrada o personalizada (respuesta en cascada en tiempo real)
   const customKey = (typeof localStorage !== "undefined" && localStorage.getItem("bibleverse_custom_gemini_key"))?.trim();
@@ -983,12 +1002,13 @@ async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, 
   if (directKey) {
     const streamed = await streamGeminiDirect(
       directKey,
-      [{ parts: [{ text: prompt }] }],
-      { temperature: 0.35, maxOutputTokens: 700 },
-      onChunk
+      [{ role: "user", parts: [{ text: userPrompt }] }],
+      { temperature: 0.2, maxOutputTokens: 650 },
+      wrappedOnChunk,
+      systemInstruction
     );
     if (streamed) {
-      return { text: streamed, source: "IA Gemini" };
+      return { text: cleanExplanationProse(streamed), source: "IA Gemini" };
     }
   }
 
@@ -998,14 +1018,16 @@ async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, 
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.35, maxOutputTokens: 750 }
+        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+        systemInstruction,
+        generationConfig: { temperature: 0.2, maxOutputTokens: 650 }
       })
     });
     if (vResp.ok) {
       const vJson = await vResp.json();
       if (vJson?.text && vJson.text.trim().length > 30) {
-        const revealed = await cascadeTextReveal(vJson.text.trim(), onChunk);
+        const cleaned = cleanExplanationProse(vJson.text);
+        const revealed = await cascadeTextReveal(cleaned, wrappedOnChunk);
         return { text: revealed, source: vJson.source || "IA Gemini" };
       }
     }

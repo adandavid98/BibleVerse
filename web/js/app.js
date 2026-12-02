@@ -1266,6 +1266,14 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-action-explain")?.addEventListener("click", async () => {
     if (state.selectedVerses.size === 0) return;
     const payload = getSelectedVersesPayload();
+    const selectedSet = new Set(payload.sorted);
+    const firstSelected = payload.sorted[0];
+    const lastSelected = payload.sorted[payload.sorted.length - 1];
+    const surroundingContext = (state.currentChapterVerses || [])
+      .filter(v => !selectedSet.has(v.verse) && v.verse >= firstSelected - 2 && v.verse <= lastSelected + 2)
+      .sort((a, b) => a.verse - b.verse)
+      .map(v => `(${v.verse}) ${v.text}`)
+      .join("\n");
     const contentBox = document.getElementById("explain-content");
 
     explainModal.classList.add("open");
@@ -1289,7 +1297,8 @@ document.addEventListener("DOMContentLoaded", () => {
           streamBodyEl.style.color = "var(--text-primary)";
           streamBodyEl.innerHTML = formatChatMarkdownWithCitations(partialText);
         }
-      }
+      },
+      surroundingContext
     );
     lastExplanationText = cleanAiMarkdownToPlainText(`${payload.citation} (${state.version})\n«${payload.combinedText}»\n\n${res.text}`);
     if (streamBodyEl) {
