@@ -540,7 +540,6 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
             val current = repository.getVerseByIdDirect(verseId) ?: return@launch
             val previousContext = current.context
             _isGeneratingContext.value = true
-            _syncStatusMessage.value = "Generando exégesis con IA..."
             // Inicializar vacío para que el efecto máquina de escribir fluya inmediatamente
             _selectedVerseForDetail.value = current.copy(context = "")
 
@@ -632,7 +631,6 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     repository.updateVerse(updated)
                     _selectedVerseForDetail.value = updated
-                    _syncStatusMessage.value = "¡Contexto enriquecido con IA con éxito!"
                 } else {
                     _selectedVerseForDetail.value = current.copy(context = previousContext)
                 }

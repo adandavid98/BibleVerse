@@ -684,7 +684,6 @@ document.addEventListener("DOMContentLoaded", () => {
     saveVersesUserState();
     ctxEl.textContent = cleanContext;
     renderPopularVersesFeed();
-    showToast("✨ Contexto enriquecido");
   });
 
   // Guardar nota personal en VerseDetailDialog
