@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -79,40 +80,98 @@ object AppUpdateManager {
         return true
     }
 
+    private fun hasApkAsset(release: JSONObject): Boolean {
+        val assets = release.optJSONArray("assets") ?: return false
+        for (i in 0 until assets.length()) {
+            val name = assets.optJSONObject(i)?.optString("name", "").orEmpty()
+            if (name.endsWith(".apk", ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    private fun isBetterCandidate(candidateTag: String, currentBestTag: String): Boolean {
+        val cmp = compareVersions(candidateTag, currentBestTag)
+        val isCurrentLegacyRun = currentBestTag.startsWith("v1.0.") || currentBestTag.startsWith("1.0.")
+        val isCandidateClean = !candidateTag.startsWith("v1.0.") && !candidateTag.startsWith("1.0.")
+        return cmp > 0 || (isCurrentLegacyRun && isCandidateClean)
+    }
+
     /**
      * Checks GitHub Releases for the latest release in the configured repository.
+     * Queries both /releases/latest (immediately updated by GitHub on release publish)
+     * and /releases?per_page=20, selecting the highest valid semantic version with an APK.
      */
     suspend fun checkForUpdate(context: Context): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
         try {
             val repo = getGitHubRepo(context)
-            // Query the list of releases instead of just /releases/latest,
-            // so we always identify the highest semantic release (e.g. v1.8 over v1.0.39)
-            val apiUrl = "https://api.github.com/repos/$repo/releases?per_page=20"
+            val candidates = mutableListOf<JSONObject>()
+            var lastFailureCode: Int? = null
+            var lastFailureMessage: String? = null
 
-            val request = Request.Builder()
-                .url(apiUrl)
+            // 1. Query /releases/latest directly (not affected by /releases listing index lag)
+            val latestRequest = Request.Builder()
+                .url("https://api.github.com/repos/$repo/releases/latest")
+                .cacheControl(CacheControl.FORCE_NETWORK)
                 .header("Accept", "application/vnd.github.v3+json")
+                .header("Cache-Control", "no-cache")
                 .header("User-Agent", "BibleVerse-AndroidApp")
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                if (response.code == 404) {
+            try {
+                httpClient.newCall(latestRequest).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val body = resp.body?.string()
+                        if (!body.isNullOrBlank()) {
+                            candidates.add(JSONObject(body))
+                        }
+                    } else {
+                        lastFailureCode = resp.code
+                        lastFailureMessage = resp.message
+                    }
+                }
+            } catch (_: Exception) {
+                // Continue to list endpoint fallback
+            }
+
+            // 2. Also query /releases?per_page=20 to pick the highest semantic release
+            val listRequest = Request.Builder()
+                .url("https://api.github.com/repos/$repo/releases?per_page=20")
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Accept", "application/vnd.github.v3+json")
+                .header("Cache-Control", "no-cache")
+                .header("User-Agent", "BibleVerse-AndroidApp")
+                .build()
+
+            try {
+                httpClient.newCall(listRequest).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val body = resp.body?.string()
+                        if (!body.isNullOrBlank()) {
+                            val arr = org.json.JSONArray(body)
+                            for (i in 0 until arr.length()) {
+                                candidates.add(arr.getJSONObject(i))
+                            }
+                        }
+                    } else if (candidates.isEmpty()) {
+                        lastFailureCode = resp.code
+                        lastFailureMessage = resp.message
+                    }
+                }
+            } catch (e: Exception) {
+                if (candidates.isEmpty()) throw e
+            }
+
+            if (candidates.isEmpty()) {
+                if (lastFailureCode == 404) {
                     return@withContext Result.failure(
                         Exception("No se encontraron lanzamientos en el repositorio '$repo'.")
                     )
                 }
-                return@withContext Result.failure(
-                    Exception("Error de GitHub (${response.code}): ${response.message}")
-                )
-            }
-
-            val bodyString = response.body?.string() ?: return@withContext Result.failure(
-                Exception("Respuesta vacía desde GitHub Releases.")
-            )
-
-            val releasesArray = org.json.JSONArray(bodyString)
-            if (releasesArray.length() == 0) {
+                if (lastFailureCode != null) {
+                    return@withContext Result.failure(
+                        Exception("Error de GitHub ($lastFailureCode): $lastFailureMessage")
+                    )
+                }
                 return@withContext Result.failure(Exception("No hay versiones publicadas."))
             }
 
@@ -120,35 +179,20 @@ object AppUpdateManager {
             var bestRelease: JSONObject? = null
             var bestTag = ""
 
-            for (i in 0 until releasesArray.length()) {
-                val rel = releasesArray.getJSONObject(i)
+            for (rel in candidates) {
                 if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) {
                     continue
                 }
                 val tag = rel.optString("tag_name", "")
-                val assets = rel.optJSONArray("assets")
-                val hasApk = (0 until (assets?.length() ?: 0)).any { idx ->
-                    assets?.getJSONObject(idx)?.optString("name", "")?.endsWith(".apk", ignoreCase = true) == true
-                }
-                if (!hasApk) continue
+                if (tag.isBlank() || !hasApkAsset(rel)) continue
 
-                // Check if this is the highest version
-                if (bestRelease == null) {
+                if (bestRelease == null || isBetterCandidate(tag, bestTag)) {
                     bestRelease = rel
                     bestTag = tag
-                } else {
-                    val cmp = compareVersions(tag, bestTag)
-                    // If tag is strictly higher, or if bestTag is a legacy run tag (v1.0.x) and tag is a real release
-                    val isCurrentLegacyRun = bestTag.startsWith("v1.0.") || bestTag.startsWith("1.0.")
-                    val isCandidateClean = !tag.startsWith("v1.0.") && !tag.startsWith("1.0.")
-                    if (cmp > 0 || (isCurrentLegacyRun && isCandidateClean)) {
-                        bestRelease = rel
-                        bestTag = tag
-                    }
                 }
             }
 
-            val targetRelease = bestRelease ?: releasesArray.getJSONObject(0)
+            val targetRelease = bestRelease ?: candidates.first()
             val tagName = targetRelease.optString("tag_name", "v1.8")
             val releaseName = targetRelease.optString("name", tagName)
             val releaseNotes = targetRelease.optString("body", "Sin notas de la versión.")
