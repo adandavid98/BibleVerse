@@ -327,6 +327,13 @@ fun HomeScreen(
                             showReadingPlans = true
                             returnToPlansOnExit = false
                         }
+                    },
+                    onDeepenInChatbot = { citation, verseText, explanation ->
+                        viewModel.openBibleChatWithExplanation(
+                            citation = citation,
+                            verseText = verseText,
+                            explanation = explanation
+                        )
                     }
                 )
                 2 -> SearchTab(

@@ -75,7 +75,8 @@ fun BibleReaderScreen(
     viewModel: BibleReaderViewModel,
     onBack: (() -> Unit)? = null,
     onCompleteCustomPlanDay: ((planId: String, dayNumber: Int) -> Unit)? = null,
-    onExitPlan: (() -> Unit)? = null
+    onExitPlan: (() -> Unit)? = null,
+    onDeepenInChatbot: ((citation: String, verseText: String, explanation: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
@@ -1089,7 +1090,16 @@ fun BibleReaderScreen(
             content = uiState.explainContent,
             source = uiState.explainSource,
             isLoading = uiState.isExplaining,
-            onDismiss = { viewModel.closeExplainModal() }
+            onDismiss = { viewModel.closeExplainModal() },
+            onDeepenInChat = if (onDeepenInChatbot != null) {
+                {
+                    val citation = uiState.explainCitation
+                    val explanation = uiState.explainContent
+                    val verseText = viewModel.getSelectedRawText()
+                    viewModel.closeExplainModal()
+                    onDeepenInChatbot(citation, verseText, explanation)
+                }
+            } else null
         )
     }
     val offlineStates by com.example.data.bible.OfflineBibleDownloadManager.downloadStates.collectAsState()

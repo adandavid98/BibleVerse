@@ -1284,7 +1284,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // ACCIÓN 1: EXPLICAR CON IA (ExplanationBottomSheet.kt)
   const explainModal = document.getElementById("explain-modal");
+  const btnExplainDeepenChat = document.getElementById("btn-explain-deepen-chat");
   let lastExplanationText = "";
+  let lastExplanationContext = null;
 
   document.getElementById("btn-action-explain")?.addEventListener("click", async () => {
     if (state.selectedVerses.size === 0) return;
@@ -1298,6 +1300,17 @@ document.addEventListener("DOMContentLoaded", () => {
       .map(v => `(${v.verse}) ${v.text}`)
       .join("\n");
     const contentBox = document.getElementById("explain-content");
+
+    lastExplanationContext = {
+      citation: `${payload.citation} (${state.version})`,
+      verseText: payload.combinedText,
+      explanation: ""
+    };
+    if (btnExplainDeepenChat) {
+      btnExplainDeepenChat.disabled = true;
+      btnExplainDeepenChat.style.opacity = "0.5";
+      btnExplainDeepenChat.style.cursor = "not-allowed";
+    }
 
     explainModal.classList.add("open");
     contentBox.innerHTML = `
@@ -1323,11 +1336,49 @@ document.addEventListener("DOMContentLoaded", () => {
       },
       surroundingContext
     );
+    const cleanBody = cleanAiMarkdownToPlainText(res.text);
     lastExplanationText = cleanAiMarkdownToPlainText(`${payload.citation} (${state.version})\n«${payload.combinedText}»\n\n${res.text}`);
+    lastExplanationContext = {
+      citation: `${payload.citation} (${state.version})`,
+      verseText: payload.combinedText,
+      explanation: cleanBody
+    };
     if (streamBodyEl) {
       streamBodyEl.style.color = "var(--text-primary)";
       streamBodyEl.innerHTML = formatChatMarkdownWithCitations(res.text);
     }
+    if (btnExplainDeepenChat && cleanBody) {
+      btnExplainDeepenChat.disabled = false;
+      btnExplainDeepenChat.style.opacity = "1";
+      btnExplainDeepenChat.style.cursor = "pointer";
+    }
+  });
+
+  btnExplainDeepenChat?.addEventListener("click", () => {
+    if (!lastExplanationContext || !lastExplanationContext.explanation) return;
+    explainModal.classList.remove("open");
+
+    if (isChatSending) {
+      document.getElementById("ai-chat-modal")?.classList.add("open");
+      return;
+    }
+
+    const cleanCitation = lastExplanationContext.citation;
+    const cleanQuote = (lastExplanationContext.verseText || "").replace(/^[«"]+|[»"]+$/g, "").trim();
+    const seedUserText = cleanQuote
+      ? `Explicación inicial de ${cleanCitation}:\n«${cleanQuote}»`
+      : `Explicación inicial de ${cleanCitation}`;
+
+    state.chatMessages = [
+      { isUser: true, text: seedUserText, studyMode: "exegesis" },
+      { isUser: false, text: lastExplanationContext.explanation, studyMode: "exegesis" }
+    ];
+    localStorage.setItem("bv_chat_history", JSON.stringify(state.chatMessages.slice(-24)));
+    renderChatMessages();
+    document.getElementById("ai-chat-modal")?.classList.add("open");
+
+    const followUpPrompt = `Haz un estudio exegético profundo de ${cleanCitation} a partir de la explicación anterior: analiza términos clave en el idioma original cuando aporten luz, contexto histórico-cultural, pasajes bíblicos paralelos relevantes, posturas interpretativas si existe debate y niveles de certeza sin repetir la síntesis básica.`;
+    sendUserChatMessage(followUpPrompt, "deep", `Profundizar en ${cleanCitation}`);
   });
 
   document.getElementById("btn-close-explain")?.addEventListener("click", () => explainModal.classList.remove("open"));
@@ -3912,7 +3963,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let isChatSending = false;
 
-  async function sendUserChatMessage(text, overrideDepth = null) {
+  async function sendUserChatMessage(text, overrideDepth = null, displayText = null) {
     const clean = (text || "").trim();
     if (!clean || isChatSending) return;
     isChatSending = true;
@@ -3922,7 +3973,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const activeStudyMode = "auto";
     const effectivePrefDepth = overrideDepth || "auto";
-    state.chatMessages.push({ isUser: true, text: clean, studyMode: activeStudyMode });
+    state.chatMessages.push({ isUser: true, text: (displayText && displayText.trim()) ? displayText.trim() : clean, studyMode: activeStudyMode });
     aiInput.value = "";
     renderChatMessages();
 

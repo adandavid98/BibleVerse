@@ -1018,13 +1018,18 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         _chatDepthPreference.value = depth
     }
 
-    fun sendBibleChatMessage(question: String, overrideDepth: ResponseDepthPreference? = null) {
+    fun sendBibleChatMessage(
+        question: String,
+        overrideDepth: ResponseDepthPreference? = null,
+        displayQuestion: String? = null
+    ) {
         val text = question.trim()
         if (text.isBlank() || _isChatLoading.value || _streamingChatMessageId.value != null) return
 
         val activeMode = _chatStudyMode.value
         val activeDepthPref = overrideDepth ?: _chatDepthPreference.value
-        val userMessage = ChatMessage(text = text, isUser = true, studyMode = activeMode)
+        val visibleText = displayQuestion?.trim()?.takeIf { it.isNotBlank() } ?: text
+        val userMessage = ChatMessage(text = visibleText, isUser = true, studyMode = activeMode)
         val currentHistory = _chatMessages.value
         _chatMessages.value = currentHistory + userMessage
         _isChatLoading.value = true
@@ -1152,6 +1157,57 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearBibleChat() {
         _chatMessages.value = emptyList()
+    }
+
+    fun openBibleChatWithExplanation(
+        citation: String,
+        verseText: String,
+        explanation: String
+    ) {
+        if (_isChatLoading.value || _streamingChatMessageId.value != null) {
+            _showBibleChatDialog.value = true
+            return
+        }
+        val cleanCitation = citation.trim().ifBlank { "Pasaje bíblico" }
+        val cleanQuote = verseText.trim().removeSurrounding("«", "»").trim()
+        val cleanExplanation = explanation.trim()
+
+        val seedUserText = if (cleanQuote.isNotBlank()) {
+            "Explicación inicial de $cleanCitation:\n«$cleanQuote»"
+        } else {
+            "Explicación inicial de $cleanCitation"
+        }
+
+        val seededMessages = buildList {
+            add(
+                ChatMessage(
+                    text = seedUserText,
+                    isUser = true,
+                    suggestedVerseReference = cleanCitation,
+                    studyMode = TheologicalStudyMode.EXEGESIS
+                )
+            )
+            if (cleanExplanation.isNotBlank()) {
+                add(
+                    ChatMessage(
+                        text = cleanExplanation,
+                        isUser = false,
+                        suggestedVerseReference = cleanCitation,
+                        studyMode = TheologicalStudyMode.EXEGESIS
+                    )
+                )
+            }
+        }
+
+        _chatMessages.value = seededMessages
+        _showBibleChatDialog.value = true
+
+        val followUpPrompt = "Haz un estudio exegético profundo de $cleanCitation a partir de la explicación anterior: analiza términos clave en el idioma original cuando aporten luz, contexto histórico-cultural, pasajes bíblicos paralelos relevantes, posturas interpretativas si existe debate y niveles de certeza sin repetir la síntesis básica."
+        sendBibleChatMessage(
+            question = followUpPrompt,
+            overrideDepth = ResponseDepthPreference.DEEP,
+            displayQuestion = "Profundizar en $cleanCitation"
+        )
     }
 
     fun openAddVerseForReference(reference: String) {

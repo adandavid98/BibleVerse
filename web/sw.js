@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bibleverse-pwa-v2.5.56';
+const CACHE_NAME = 'bibleverse-pwa-v2.5.57';
 const OFFLINE_BIBLE_CACHE = 'bibleverse-offline-bibles-v3';
 const STATIC_ASSETS = [
   './',
