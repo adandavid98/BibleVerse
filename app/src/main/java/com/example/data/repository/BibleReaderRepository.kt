@@ -43,17 +43,18 @@ class BibleReaderRepository(
             dao.deleteVersesLike("%Palabra de Dios para edificación%")
         } catch (_: Exception) {}
 
-        // One-time purge of earlier contaminated TLA/DHH/NBLA/NVI cache so they are freshly
+        // One-time purge of earlier contaminated RVR1960/TLA/DHH/NBLA/NVI cache so they are freshly
         // populated with genuine authentic text from their respective asset packages.
         try {
             val prefs = context.getSharedPreferences("bible_cache_maintenance", Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("clean_asset_versions_v9", false)) {
+            if (!prefs.getBoolean("clean_asset_versions_v10", false)) {
+                dao.deleteVersesForVersion("RVR1960")
                 dao.deleteVersesForVersion("TLA")
                 dao.deleteVersesForVersion("DHH")
                 dao.deleteVersesForVersion("DHH94PC")
                 dao.deleteVersesForVersion("NBLA")
                 dao.deleteVersesForVersion("NVI")
-                prefs.edit().putBoolean("clean_asset_versions_v9", true).apply()
+                prefs.edit().putBoolean("clean_asset_versions_v10", true).apply()
             }
         } catch (_: Exception) {}
 
@@ -91,8 +92,10 @@ class BibleReaderRepository(
             val offlineVerses = OfflineBibleManager.getVerses(context, bookId, chapter, normVersion)
             if (offlineVerses.isNotEmpty()) {
                 val existing = dao.getVersesSync(bookId, chapter, normVersion)
-                val firstTextDiffers = existing.isNotEmpty() &&
-                    BibleTextSanitizer.sanitize(existing.first().text) != BibleTextSanitizer.sanitize(offlineVerses.first().text)
+                val anyTextDiffers = existing.size == offlineVerses.size &&
+                    existing.indices.any { i ->
+                        BibleTextSanitizer.sanitize(existing[i].text) != BibleTextSanitizer.sanitize(offlineVerses[i].text)
+                    }
                 val sizeDiffers = existing.size != offlineVerses.size
                 val hasSynthetic = existing.any { it.text.contains("Palabra de Dios para edificación") }
                 val hasHeadingsInCatalog = BiblePericopesCatalog.hasHeadingsForChapter(bookId, chapter, normVersion)
@@ -102,7 +105,7 @@ class BibleReaderRepository(
                 }
                 val hasHtmlTags = existing.any { it.text.contains("<br", ignoreCase = true) || it.text.contains("<") }
 
-                if (existing.isEmpty() || sizeDiffers || firstTextDiffers || hasSynthetic || needsHeadingRefresh || hasHtmlTags) {
+                if (existing.isEmpty() || sizeDiffers || anyTextDiffers || hasSynthetic || needsHeadingRefresh || hasHtmlTags) {
                     dao.deleteVersesForChapter(bookId, chapter, normVersion)
                     val entities = offlineVerses.map { dto ->
                         val cleanText = BibleTextSanitizer.sanitize(dto.text)

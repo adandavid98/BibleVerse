@@ -1,5 +1,5 @@
-const CACHE_NAME = 'bibleverse-pwa-v2.5.51';
-const OFFLINE_BIBLE_CACHE = 'bibleverse-offline-bibles-v2';
+const CACHE_NAME = 'bibleverse-pwa-v2.5.52';
+const OFFLINE_BIBLE_CACHE = 'bibleverse-offline-bibles-v3';
 const STATIC_ASSETS = [
   './',
   './app',
@@ -127,7 +127,7 @@ self.addEventListener('install', (event) => {
             try {
               const exists = await bibleCache.match(bookUrl);
               if (!exists) {
-                const resp = await fetch(bookUrl);
+                const resp = await fetch(bookUrl, { cache: 'reload' });
                 if (resp && resp.ok) await bibleCache.put(bookUrl, resp);
               }
             } catch {

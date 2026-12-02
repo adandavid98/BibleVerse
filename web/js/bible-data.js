@@ -345,7 +345,7 @@ async function loadCachedDownloadedBook(version, bookId) {
   if (_booksCache[norm] && _booksCache[norm][bookId]) return _booksCache[norm][bookId];
   if ("caches" in window) {
     try {
-      const cache = await caches.open("bibleverse-offline-bibles-v2");
+      const cache = await caches.open("bibleverse-offline-bibles-v3");
       const match = await cache.match(`./assets/bible/books/${norm}/${bookId}.json`);
       if (match && match.ok) {
         const bookData = await match.json();
