@@ -4417,7 +4417,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // =========================================================================
   // 15. MÓDULO 9: AJUSTES, CLOUD SYNC, VERSIONES OFFLINE Y EXPORTADOR PDF/JSON/TXT
   // =========================================================================
-  const OFFLINE_CACHE_NAME = "bibleverse-offline-bibles-v1";
+  const OFFLINE_CACHE_NAME = "bibleverse-offline-bibles-v2";
   const activeOfflineDownloads = {};
 
   async function getOfflineBookCacheCount(versionCode) {

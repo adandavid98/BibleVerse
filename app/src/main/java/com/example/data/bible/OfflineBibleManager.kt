@@ -22,7 +22,7 @@ object OfflineBibleManager {
     private const val DB_FILE_NAME = "bible_offline.db"
     private const val PREFS_NAME = "offline_bible_prefs"
     private const val KEY_DB_VERSION = "asset_db_version"
-    private const val CURRENT_DB_VERSION = 2
+    private const val CURRENT_DB_VERSION = 3
 
     @Volatile
     private var database: SQLiteDatabase? = null
