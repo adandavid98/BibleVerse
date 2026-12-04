@@ -30,11 +30,15 @@ export default async function handler(req, res) {
   }
 
   const models = [
-    'gemini-3-flash-preview',
     'gemini-3.1-flash-lite-preview',
+    'gemini-3-flash-preview',
+    'gemini-4-hydrogen',
+    'gemini-3.1-flash-lite',
+    'gemini-3.5-flash',
+    'gemini-3.8-flash',
     'gemini-flash-latest',
-    'gemini-flash-lite-latest',
-    'gemini-2.5-flash-lite'
+    'gemini-3.5-flash-lite',
+    'gemini-flash-lite-latest'
   ];
 
   let lastError = null;
@@ -43,8 +47,17 @@ export default async function handler(req, res) {
     try {
       const endpoint = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:${endpoint}&key=${apiKey}`.replace('generateContent&', 'generateContent?');
-      const modelGenCfg = Object.assign({}, generationConfig || { temperature: 0.4, maxOutputTokens: 900 });
-      if (model.includes('gemini-3-flash')) {
+      const modelGenCfg = Object.assign({}, generationConfig || { temperature: 0.4, maxOutputTokens: 1200 });
+      if (model.includes('gemini-4-hydrogen') || model.includes('gemini-3.8-flash')) {
+        modelGenCfg.thinkingConfig = { thinkingLevel: 'low' };
+        if ((modelGenCfg.maxOutputTokens || 0) < 4096) {
+          modelGenCfg.maxOutputTokens = 4096;
+        }
+      } else if (
+        model.includes('gemini-3-flash') ||
+        model.includes('gemini-3.1-flash-lite') ||
+        (model.includes('gemini-3.5-flash') && !model.includes('lite'))
+      ) {
         modelGenCfg.thinkingConfig = { thinkingBudget: 0 };
       }
       const payload = {
@@ -73,6 +86,8 @@ export default async function handler(req, res) {
             if (done) break;
             res.write(decoder.decode(value, { stream: true }));
           }
+          const remaining = decoder.decode();
+          if (remaining) res.write(remaining);
           return res.end();
         }
         const data = await response.json();

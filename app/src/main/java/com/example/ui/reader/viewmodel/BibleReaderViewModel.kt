@@ -643,28 +643,43 @@ class BibleReaderViewModel(
         explainJob = viewModelScope.launch {
             val fullTargetText = StringBuilder()
             val displayedText = StringBuilder()
+            var targetVersion = 0
+            var displayedVersion = 0
             var isStreamFinished = false
 
             // Progressive typewriter coroutine identical to Chatbot at ~60fps
             val typewriterJob = launch {
-                while (!isStreamFinished || displayedText.length < fullTargetText.length) {
-                    val targetLen = synchronized(fullTargetText) { fullTargetText.length }
-                    if (displayedText.length < targetLen) {
-                        val remaining = targetLen - displayedText.length
-                        val step = when {
-                            remaining > 250 -> 10
-                            remaining > 120 -> 6
-                            remaining > 60 -> 4
-                            remaining > 20 -> 2
-                            else -> 1
+                while (!isStreamFinished || synchronized(fullTargetText) {
+                        displayedVersion != targetVersion || displayedText.length < fullTargetText.length
+                    }
+                ) {
+                    val (versionChanged, chunkToAppend) = synchronized(fullTargetText) {
+                        val reset = displayedVersion != targetVersion
+                        if (reset) {
+                            displayedVersion = targetVersion
+                            displayedText.setLength(0)
                         }
-                        val nextLen = (displayedText.length + step).coerceAtMost(targetLen)
-                        val chunkToAppend = synchronized(fullTargetText) {
-                            fullTargetText.substring(displayedText.length, nextLen)
+                        val targetLen = fullTargetText.length
+                        if (displayedText.length < targetLen) {
+                            val remaining = targetLen - displayedText.length
+                            val step = when {
+                                remaining > 250 -> 10
+                                remaining > 120 -> 6
+                                remaining > 60 -> 4
+                                remaining > 20 -> 2
+                                else -> 1
+                            }
+                            val nextLen = (displayedText.length + step).coerceAtMost(targetLen)
+                            val chunk = fullTargetText.substring(displayedText.length, nextLen)
+                            displayedText.append(chunk)
+                            reset to chunk
+                        } else {
+                            reset to null
                         }
-                        displayedText.append(chunkToAppend)
-                        val currentText = displayedText.toString()
+                    }
 
+                    if (chunkToAppend != null) {
+                        val currentText = displayedText.toString()
                         _uiState.update {
                             it.copy(
                                 isExplaining = false,
@@ -674,6 +689,14 @@ class BibleReaderViewModel(
                         }
                         kotlinx.coroutines.delay(16)
                     } else {
+                        if (versionChanged) {
+                            _uiState.update {
+                                it.copy(
+                                    isExplaining = true,
+                                    explainContent = ""
+                                )
+                            }
+                        }
                         kotlinx.coroutines.delay(20)
                     }
                 }
@@ -687,6 +710,12 @@ class BibleReaderViewModel(
                     verseText = combinedText,
                     bibleVersion = version,
                     surroundingContext = surroundingContext,
+                    onReset = {
+                        synchronized(fullTargetText) {
+                            targetVersion++
+                            fullTargetText.setLength(0)
+                        }
+                    },
                     onChunk = { chunk ->
                         val cleanChunk = chunk.replace("*", "").replace("#", "")
                         synchronized(fullTargetText) {
@@ -724,6 +753,7 @@ class BibleReaderViewModel(
                     }
                 }
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 isStreamFinished = true
                 typewriterJob.join()
                 val fallback = com.example.data.bible.BibleContextEngine.getDeepTheologicalExegesis(

@@ -10,8 +10,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 
 sealed class ContextGenerationResult {
@@ -29,15 +27,7 @@ object GeminiVerseContextService {
 
     private const val TAG = "GeminiContextService"
     // Gemini free-tier models — prioritizing fast low-latency models for instant response
-    val FREE_TIER_MODELS = listOf(
-        "gemini-flash-lite-latest",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-3.1-flash-lite-preview",
-        "gemini-flash-latest",
-        "gemini-3-flash-preview",
-        "gemini-3.5-flash"
-    )
+    val FREE_TIER_MODELS: List<String> = GeminiStreamHelper.FREE_TIER_MODELS
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
     private const val K1 = "AQ.Ab8RN6LZvsGY"
     private const val K2 = "zdV9eGWT7wBLkER47"
@@ -50,9 +40,9 @@ object GeminiVerseContextService {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 
@@ -129,7 +119,8 @@ object GeminiVerseContextService {
 
         for (modelName in FREE_TIER_MODELS) {
             try {
-                val requestBody = requestBodyString.toRequestBody("application/json; charset=utf-8".toMediaType())
+                val payload = GeminiStreamHelper.buildModelPayload(requestBodyString, modelName)
+                val requestBody = payload.toRequestBody("application/json; charset=utf-8".toMediaType())
                 val url = "$BASE_URL/$modelName:generateContent?key=$resolvedApiKey"
 
                 val httpRequest = Request.Builder()
@@ -138,45 +129,26 @@ object GeminiVerseContextService {
                     .post(requestBody)
                     .build()
 
-                val response = client.newCall(httpRequest).execute()
-                val responseBody = response.body?.string()
+                client.newCall(httpRequest).execute().use { response ->
+                    val responseBody = response.body?.string()
+                    if (response.isSuccessful && !responseBody.isNullOrBlank()) {
+                        val parsed = GeminiStreamHelper.extractNonStreamResponse(responseBody)
+                        val rawText = parsed?.textDelta.orEmpty()
+                        val cleaned = rawText
+                            .replace(Regex("^#+\\s*", RegexOption.MULTILINE), "")
+                            .replace("**", "")
+                            .trim()
 
-                if (response.isSuccessful && !responseBody.isNullOrBlank()) {
-                    val jsonResponse = JSONObject(responseBody)
-                    val candidates = jsonResponse.optJSONArray("candidates")
-                    if (candidates != null && candidates.length() > 0) {
-                        val firstCandidate = candidates.getJSONObject(0)
-                        val content = firstCandidate.optJSONObject("content")
-                        val parts = content?.optJSONArray("parts")
-                        if (parts != null && parts.length() > 0) {
-                            val textBuilder = StringBuilder()
-                            for (i in 0 until parts.length()) {
-                                val part = parts.optJSONObject(i) ?: continue
-                                val isThought = part.optBoolean("thought", false)
-                                if (!isThought) {
-                                    val partText = part.optString("text", "")
-                                    if (partText.isNotBlank()) {
-                                        textBuilder.append(partText)
-                                    }
-                                }
-                            }
-                            val rawText = if (textBuilder.length > 0) textBuilder.toString() else parts.getJSONObject(0).optString("text", "")
-                            val cleaned = rawText
-                                .replace(Regex("^#+\\s*", RegexOption.MULTILINE), "")
-                                .replace("**", "")
-                                .trim()
-
-                            if (cleaned.isNotBlank()) {
-                                Log.i(TAG, "Context generated successfully using model: $modelName")
-                                return@withContext ContextGenerationResult.Success(
-                                    contextText = cleaned,
-                                    source = ContextSource.AI_GEMINI
-                                )
-                            }
+                        if (cleaned.isNotBlank() && (parsed?.finishReason == null || parsed.finishReason == "STOP" || parsed.finishReason == "MAX_TOKENS")) {
+                            Log.i(TAG, "Context generated successfully using model: $modelName")
+                            return@withContext ContextGenerationResult.Success(
+                                contextText = cleaned,
+                                source = ContextSource.AI_GEMINI
+                            )
                         }
+                    } else {
+                        Log.w(TAG, "Model $modelName responded with HTTP ${response.code}: $responseBody. Trying next fallback...")
                     }
-                } else {
-                    Log.w(TAG, "Model $modelName responded with HTTP ${response.code}: $responseBody. Trying next fallback...")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Exception calling model $modelName: ${e.message}. Trying next fallback...")
@@ -211,6 +183,7 @@ object GeminiVerseContextService {
         bibleVersion: String = "RVR1960",
         forceLocalOnly: Boolean = false,
         surroundingContext: String = "",
+        onReset: (suspend () -> Unit)? = null,
         onChunk: suspend (String) -> Unit
     ): ContextGenerationResult = withContext(Dispatchers.IO) {
         val reference = if (verseRange.isBlank()) "$book $chapter".trim() else "$book $chapter:$verseRange".trim()
@@ -255,123 +228,55 @@ Instrucciones estrictas de formato, extensión y fidelidad textual:
             }
         }.trimEnd()
 
-        val fullAccumulatedText = StringBuilder()
-
-        for (modelName in FREE_TIER_MODELS) {
-            var modelEmittedChunk = false
-            try {
-                val requestJson = JSONObject().apply {
-                    val contentsArray = JSONArray().apply {
-                        val contentObj = JSONObject().apply {
-                            put("role", "user")
-                            val partsArray = JSONArray().apply {
-                                put(JSONObject().apply { put("text", userMessage) })
-                            }
-                            put("parts", partsArray)
-                        }
-                        put(contentObj)
+        val baseRequestJson = JSONObject().apply {
+            val contentsArray = JSONArray().apply {
+                val contentObj = JSONObject().apply {
+                    put("role", "user")
+                    val partsArray = JSONArray().apply {
+                        put(JSONObject().apply { put("text", userMessage) })
                     }
-                    put("contents", contentsArray)
-
-                    val systemInstructionObj = JSONObject().apply {
-                        val partsArray = JSONArray().apply {
-                            put(JSONObject().apply { put("text", systemInstruction) })
-                        }
-                        put("parts", partsArray)
-                    }
-                    put("systemInstruction", systemInstructionObj)
-
-                    val configObj = JSONObject().apply {
-                        put("temperature", 0.2)
-                        put("maxOutputTokens", 650)
-                        if (modelName.contains("gemini-3-flash")) {
-                            put("thinkingConfig", JSONObject().apply {
-                                put("thinkingBudget", 0)
-                            })
-                        }
-                    }
-                    put("generationConfig", configObj)
+                    put("parts", partsArray)
                 }
+                put(contentObj)
+            }
+            put("contents", contentsArray)
 
-                val requestBodyString = requestJson.toString()
-                val requestBody = requestBodyString.toRequestBody("application/json; charset=utf-8".toMediaType())
-                val url = "$BASE_URL/$modelName:streamGenerateContent?alt=sse&key=$resolvedApiKey"
-
-                val httpRequest = Request.Builder()
-                    .url(url)
-                    .addHeader("x-goog-api-key", resolvedApiKey)
-                    .addHeader("Accept", "text/event-stream")
-                    .post(requestBody)
-                    .build()
-
-                val response = client.newCall(httpRequest).execute()
-                if (response.isSuccessful) {
-                    val responseBody = response.body
-                    if (responseBody != null) {
-                        val reader = BufferedReader(InputStreamReader(responseBody.byteStream(), Charsets.UTF_8))
-                        var line: String?
-                        while (reader.readLine().also { line = it } != null) {
-                            val currentLine = line?.trim() ?: continue
-                            if (currentLine.startsWith("data:")) {
-                                val jsonStr = currentLine.removePrefix("data:").trim()
-                                if (jsonStr.isNotEmpty() && jsonStr != "[DONE]") {
-                                    try {
-                                        val jsonObj = JSONObject(jsonStr)
-                                        val candidates = jsonObj.optJSONArray("candidates")
-                                        if (candidates != null && candidates.length() > 0) {
-                                            val firstCandidate = candidates.getJSONObject(0)
-                                            val content = firstCandidate.optJSONObject("content")
-                                            val parts = content?.optJSONArray("parts")
-                                            if (parts != null && parts.length() > 0) {
-                                                for (i in 0 until parts.length()) {
-                                                    val part = parts.optJSONObject(i) ?: continue
-                                                    val isThought = part.optBoolean("thought", false)
-                                                    if (!isThought) {
-                                                        val chunkText = part.optString("text", "")
-                                                        if (chunkText.isNotEmpty()) {
-                                                            modelEmittedChunk = true
-                                                            val cleanChunk = chunkText.replace("**", "")
-                                                            fullAccumulatedText.append(cleanChunk)
-                                                            onChunk(cleanChunk)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } catch (e: Exception) {
-                                        Log.w(TAG, "Error parsing SSE chunk: ${e.message}")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (modelEmittedChunk && fullAccumulatedText.isNotBlank()) {
-                        val cleaned = fullAccumulatedText.toString()
-                            .replace(Regex("^#+\\s*", RegexOption.MULTILINE), "")
-                            .replace("**", "")
-                            .trim()
-                        Log.i(TAG, "Explanation streamed successfully using model: $modelName")
-                        return@withContext ContextGenerationResult.Success(
-                            contextText = cleaned,
-                            source = ContextSource.AI_GEMINI
-                        )
-                    }
-                } else {
-                    Log.w(TAG, "Model $modelName stream responded with HTTP ${response.code}. Trying next fallback...")
+            val systemInstructionObj = JSONObject().apply {
+                val partsArray = JSONArray().apply {
+                    put(JSONObject().apply { put("text", systemInstruction) })
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Exception streaming with model $modelName: ${e.message}. Trying next fallback...")
-                if (modelEmittedChunk && fullAccumulatedText.isNotBlank()) {
-                    val cleaned = fullAccumulatedText.toString()
-                        .replace(Regex("^#+\\s*", RegexOption.MULTILINE), "")
-                        .replace("**", "")
-                        .trim()
-                    return@withContext ContextGenerationResult.Success(
-                        contextText = cleaned,
-                        source = ContextSource.AI_GEMINI
-                    )
-                }
+                put("parts", partsArray)
+            }
+            put("systemInstruction", systemInstructionObj)
+
+            val configObj = JSONObject().apply {
+                put("temperature", 0.2)
+                put("maxOutputTokens", 1200)
+            }
+            put("generationConfig", configObj)
+        }.toString()
+
+        val outcome = GeminiStreamHelper.streamWithFallback(
+            client = client,
+            apiKey = resolvedApiKey,
+            baseRequestJson = baseRequestJson,
+            tag = TAG,
+            models = FREE_TIER_MODELS,
+            chunkTransform = { it.replace("**", "") },
+            onReset = onReset,
+            onChunk = onChunk
+        )
+
+        if (outcome is GeminiStreamOutcome.Success) {
+            val cleaned = outcome.text
+                .replace(Regex("^#+\\s*", RegexOption.MULTILINE), "")
+                .replace("**", "")
+                .trim()
+            if (cleaned.isNotBlank()) {
+                return@withContext ContextGenerationResult.Success(
+                    contextText = cleaned,
+                    source = ContextSource.AI_GEMINI
+                )
             }
         }
 
@@ -383,9 +288,8 @@ Instrucciones estrictas de formato, extensión y fidelidad textual:
             verseText = verseText,
             bibleVersion = bibleVersion
         )
-        if (fullAccumulatedText.isEmpty()) {
-            onChunk(localFallback)
-        }
+        onReset?.invoke()
+        onChunk(localFallback)
         ContextGenerationResult.Success(
             contextText = localFallback,
             source = ContextSource.LOCAL_ENGINE

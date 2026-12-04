@@ -815,14 +815,40 @@ async function getOfficialChapterAudioUrl(version, bookId, chapter) {
 // =========================================================================
 const GEMINI_INTEGRATED_KEY = "AQ.Ab8RN6LZvsGY" + "zdV9eGWT7wBLkER47" + "KM7Vh6I4GgtHW_OAJfOeQ";
 const GEMINI_MODELS = [
-  "gemini-flash-lite-latest",
-  "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite",
   "gemini-3.1-flash-lite-preview",
-  "gemini-flash-latest",
   "gemini-3-flash-preview",
-  "gemini-3.5-flash"
+  "gemini-4-hydrogen",
+  "gemini-3.1-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3.8-flash",
+  "gemini-flash-latest",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest"
 ];
+
+function supportsZeroThinkingBudget(modelName) {
+  return modelName.includes("gemini-3-flash") ||
+    modelName.includes("gemini-3.1-flash-lite") ||
+    (modelName.includes("gemini-3.5-flash") && !modelName.includes("lite"));
+}
+
+function supportsLowThinkingLevel(modelName) {
+  return modelName.includes("gemini-4-hydrogen") ||
+    modelName.includes("gemini-3.8-flash");
+}
+
+function applyModelGenerationConfig(baseConfig, modelName) {
+  const modelConfig = Object.assign({}, baseConfig || {});
+  if (supportsLowThinkingLevel(modelName)) {
+    modelConfig.thinkingConfig = { thinkingLevel: "low" };
+    if ((modelConfig.maxOutputTokens || 0) < 4096) {
+      modelConfig.maxOutputTokens = 4096;
+    }
+  } else if (supportsZeroThinkingBudget(modelName)) {
+    modelConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+  return modelConfig;
+}
 
 function getLocalScholarlyExegesis(bookName, chapter = 1, verse = "1", verseText = "") {
   const cleanBook = (bookName || "Salmos").trim();
@@ -883,6 +909,7 @@ async function readGeminiSseStream(body, onChunk) {
   let accumulated = "";
   let displayedLen = 0;
   let streamDone = false;
+  let finishReason = null;
 
   const pacerPromise = onChunk ? (async () => {
     while (!streamDone || displayedLen < accumulated.length) {
@@ -899,6 +926,24 @@ async function readGeminiSseStream(body, onChunk) {
     }
   })() : Promise.resolve();
 
+  const processLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) return;
+    const jsonStr = trimmed.slice(5).trim();
+    if (!jsonStr || jsonStr === "[DONE]") return;
+    try {
+      const parsed = JSON.parse(jsonStr);
+      const cand = parsed?.candidates?.[0];
+      if (cand?.finishReason) finishReason = cand.finishReason;
+      const parts = cand?.content?.parts || [];
+      for (const part of parts) {
+        if (part && !part.thought && part.text) {
+          accumulated += part.text;
+        }
+      }
+    } catch (_) {}
+  };
+
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -906,47 +951,33 @@ async function readGeminiSseStream(body, onChunk) {
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        const jsonStr = trimmed.slice(5).trim();
-        if (!jsonStr || jsonStr === "[DONE]") continue;
-        try {
-          const parsed = JSON.parse(jsonStr);
-          const parts = parsed?.candidates?.[0]?.content?.parts || [];
-          for (const part of parts) {
-            if (part && !part.thought && part.text) {
-              accumulated += part.text;
-            }
-          }
-        } catch (_) {}
-      }
+      for (const line of lines) processLine(line);
     }
+    buffer += decoder.decode();
+    if (buffer.trim()) processLine(buffer);
   } finally {
     streamDone = true;
     await pacerPromise;
   }
 
-  return accumulated.trim();
+  return { text: accumulated.trim(), finishReason };
 }
 
 async function streamGeminiDirect(directKey, contents, generationConfig, onChunk, systemInstruction = null) {
   if (!directKey) return null;
+  let bestMaxTokens = null;
+
   for (const model of GEMINI_MODELS) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${directKey}`;
-      const modelConfig = Object.assign({}, generationConfig || {});
-      if (model.includes("gemini-3-flash")) {
-        modelConfig.thinkingConfig = { thinkingBudget: 0 };
-      }
+      const modelConfig = applyModelGenerationConfig(generationConfig, model);
       const payload = { contents, generationConfig: modelConfig };
       if (systemInstruction) {
         payload.systemInstruction = { parts: [{ text: systemInstruction }] };
       }
 
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), 12000) : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 20000) : null;
       let resp;
       try {
         resp = await fetch(url, {
@@ -960,13 +991,48 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
       }
       if (!resp.ok || !resp.body) continue;
 
-      const fullText = await readGeminiSseStream(resp.body, onChunk);
-      if (fullText.length > 20) {
-        return fullText;
+      const { text, finishReason } = await readGeminiSseStream(resp.body, onChunk);
+      if (finishReason === "STOP" && text.length > 0) {
+        return text;
+      }
+      if (finishReason === "MAX_TOKENS" && text.length > (bestMaxTokens?.length || 0)) {
+        bestMaxTokens = text;
       }
     } catch (e) {
       // Continúa al siguiente modelo o fallback
     }
+  }
+
+  // Non-streaming fallback if SSE connections dropped prematurely
+  for (const model of ["gemini-3.1-flash-lite-preview", "gemini-3-flash-preview", "gemini-4-hydrogen", "gemini-3.5-flash"]) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${directKey}`;
+      const modelConfig = applyModelGenerationConfig(generationConfig, model);
+      const payload = { contents, generationConfig: modelConfig };
+      if (systemInstruction) {
+        payload.systemInstruction = { parts: [{ text: systemInstruction }] };
+      }
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!resp.ok) continue;
+      const data = await resp.json();
+      const cand = data?.candidates?.[0];
+      const parts = cand?.content?.parts || [];
+      const text = parts.filter(p => p && !p.thought && p.text).map(p => p.text).join("").trim();
+      if (cand?.finishReason === "STOP" && text.length > 0) {
+        return await cascadeTextReveal(text, onChunk);
+      }
+      if (cand?.finishReason === "MAX_TOKENS" && text.length > (bestMaxTokens?.length || 0)) {
+        bestMaxTokens = text;
+      }
+    } catch (_) {}
+  }
+
+  if (bestMaxTokens) {
+    return await cascadeTextReveal(bestMaxTokens, onChunk);
   }
   return null;
 }
@@ -1010,7 +1076,7 @@ async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, 
     const streamed = await streamGeminiDirect(
       directKey,
       [{ role: "user", parts: [{ text: userPrompt }] }],
-      { temperature: 0.2, maxOutputTokens: 650 },
+      { temperature: 0.2, maxOutputTokens: 1200 },
       wrappedOnChunk,
       systemInstruction
     );
@@ -1027,7 +1093,7 @@ async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, 
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
         systemInstruction,
-        generationConfig: { temperature: 0.2, maxOutputTokens: 650 }
+        generationConfig: { temperature: 0.2, maxOutputTokens: 1200 }
       })
     });
     if (vResp.ok) {
@@ -1102,7 +1168,7 @@ async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, r
     const streamed = await streamGeminiDirect(
       directKey,
       contents,
-      { temperature: 0.2, maxOutputTokens: 4096 },
+      { temperature: 0.2, maxOutputTokens: 8192 },
       onChunk,
       systemPrompt
     );
@@ -1118,14 +1184,14 @@ async function askBibleChatAssistant(chatHistory, userMessage, onChunk = null, r
         stream: true,
         contents,
         systemInstruction: systemPrompt,
-        generationConfig: { temperature: 0.2, maxOutputTokens: 4096 }
+        generationConfig: { temperature: 0.2, maxOutputTokens: 8192 }
       })
     });
     if (vResp.ok) {
       const cType = (vResp.headers.get("content-type") || "").toLowerCase();
       if (cType.includes("text/event-stream") && vResp.body) {
         const streamedProxy = await readGeminiSseStream(vResp.body, onChunk);
-        if (streamedProxy.length > 20) return finalizeWithAudit(streamedProxy);
+        if (streamedProxy?.finishReason === "STOP" && streamedProxy.text.length > 20) return finalizeWithAudit(streamedProxy.text);
       } else {
         const vJson = await vResp.json();
         if (vJson?.text && vJson.text.trim().length > 20) {

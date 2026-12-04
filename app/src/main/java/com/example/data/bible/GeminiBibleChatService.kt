@@ -4,14 +4,9 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -28,16 +23,7 @@ data class ChatMessage(
 object GeminiBibleChatService {
 
     private const val TAG = "GeminiBibleChat"
-    val FREE_TIER_MODELS = listOf(
-        "gemini-flash-lite-latest",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-3.1-flash-lite-preview",
-        "gemini-flash-latest",
-        "gemini-3-flash-preview",
-        "gemini-3.5-flash"
-    )
-    private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+    val FREE_TIER_MODELS: List<String> = GeminiStreamHelper.FREE_TIER_MODELS
     private const val K1 = "AQ.Ab8RN6LZvsGY"
     private const val K2 = "zdV9eGWT7wBLkER47"
     private const val K3 = "KM7Vh6I4GgtHW_OAJfOeQ"
@@ -205,6 +191,7 @@ object GeminiBibleChatService {
         depthPreference: ResponseDepthPreference = ResponseDepthPreference.AUTO,
         context: Context? = null,
         forceOffline: Boolean = false,
+        onReset: (suspend () -> Unit)? = null,
         onChunk: suspend (String) -> Unit
     ): ChatMessage = withContext(Dispatchers.IO) {
         val resolvedApiKey = getEffectiveApiKey()
@@ -257,8 +244,8 @@ object GeminiBibleChatService {
         val requestJson = JSONObject().apply {
             val contentsArray = JSONArray()
 
-            // Build recent chat history (limit last 6 messages to preserve token room for RAG packet + full structured output)
-            val recentMessages = history.takeLast(6)
+            // Build recent chat history (limit last 6 messages, ensuring first turn is always user role)
+            val recentMessages = history.takeLast(6).dropWhile { !it.isUser }
             for (msg in recentMessages) {
                 val role = if (msg.isUser) "user" else "model"
                 val messageObj = JSONObject().apply {
@@ -294,115 +281,39 @@ object GeminiBibleChatService {
 
             val configObj = JSONObject().apply {
                 put("temperature", 0.2)
-                put("maxOutputTokens", 4096)
+                put("maxOutputTokens", 8192)
             }
             put("generationConfig", configObj)
         }
 
         val requestBodyString = requestJson.toString()
-        val fullAccumulatedText = StringBuilder()
-        var lastHttpCode = 0
-        var lastErrorMessage = ""
+        val outcome = GeminiStreamHelper.streamWithFallback(
+            client = client,
+            apiKey = resolvedApiKey,
+            baseRequestJson = requestBodyString,
+            tag = TAG,
+            models = FREE_TIER_MODELS,
+            onReset = onReset,
+            onChunk = onChunk
+        )
 
-        for (modelName in FREE_TIER_MODELS) {
-            var modelEmittedChunk = false
-            try {
-                val modelRequestJson = JSONObject(requestBodyString).apply {
-                    if (modelName.contains("gemini-3-flash")) {
-                        optJSONObject("generationConfig")?.put("thinkingConfig", JSONObject().apply {
-                            put("thinkingBudget", 0)
-                        })
-                    }
-                }
-                val requestBody = modelRequestJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-                val url = "$BASE_URL/$modelName:streamGenerateContent?alt=sse&key=$resolvedApiKey"
-
-                val httpRequest = Request.Builder()
-                    .url(url)
-                    .addHeader("x-goog-api-key", resolvedApiKey)
-                    .addHeader("Accept", "text/event-stream")
-                    .post(requestBody)
-                    .build()
-
-                val response = client.newCall(httpRequest).execute()
-                if (response.isSuccessful) {
-                    val responseBody = response.body
-                    if (responseBody != null) {
-                        val reader = BufferedReader(InputStreamReader(responseBody.byteStream(), Charsets.UTF_8))
-                        var line: String?
-                        while (reader.readLine().also { line = it } != null) {
-                            val currentLine = line?.trim() ?: continue
-                            if (currentLine.startsWith("data:")) {
-                                val jsonStr = currentLine.removePrefix("data:").trim()
-                                if (jsonStr.isNotEmpty() && jsonStr != "[DONE]") {
-                                    try {
-                                        val jsonObj = JSONObject(jsonStr)
-                                        val candidates = jsonObj.optJSONArray("candidates")
-                                        if (candidates != null && candidates.length() > 0) {
-                                            val firstCandidate = candidates.getJSONObject(0)
-                                            val content = firstCandidate.optJSONObject("content")
-                                            val parts = content?.optJSONArray("parts")
-                                            if (parts != null && parts.length() > 0) {
-                                                for (i in 0 until parts.length()) {
-                                                    val part = parts.optJSONObject(i) ?: continue
-                                                    val isThought = part.optBoolean("thought", false)
-                                                    if (!isThought) {
-                                                        val chunkText = part.optString("text", "")
-                                                        if (chunkText.isNotEmpty()) {
-                                                            modelEmittedChunk = true
-                                                            fullAccumulatedText.append(chunkText)
-                                                            onChunk(chunkText)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } catch (e: Exception) {
-                                        Log.w(TAG, "Error parsing SSE chunk: ${e.message}")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (modelEmittedChunk && fullAccumulatedText.isNotBlank()) {
-                        Log.i(TAG, "Chat response streamed successfully with model: $modelName")
-                        val rawFinal = fullAccumulatedText.toString().trim()
-                        val extractedTopic = extractAiTopicTag(rawFinal)
-                        val strippedText = stripTopicTagForDisplay(rawFinal)
-                        val finalText = TheologicalKnowledgeEngine.appendCitationAuditWarningIfNeeded(strippedText)
-                        val suggestedRef = extractFirstBibleReference(finalText)
-                        return@withContext ChatMessage(
-                            text = finalText,
-                            isUser = false,
-                            suggestedVerseReference = suggestedRef,
-                            inferredTopic = extractedTopic,
-                            studyMode = effectiveMode
-                        )
-                    }
-                } else {
-                    lastHttpCode = response.code
-                    lastErrorMessage = response.body?.string() ?: ""
-                    Log.w(TAG, "Model $modelName stream returned HTTP ${response.code}: $lastErrorMessage")
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Exception streaming with model $modelName: ${e.message}")
-                if (modelEmittedChunk && fullAccumulatedText.isNotBlank()) {
-                    val rawFinal = fullAccumulatedText.toString().trim()
-                    val extractedTopic = extractAiTopicTag(rawFinal)
-                    val strippedText = stripTopicTagForDisplay(rawFinal)
-                    val finalText = TheologicalKnowledgeEngine.appendCitationAuditWarningIfNeeded(strippedText)
-                    val suggestedRef = extractFirstBibleReference(finalText)
-                    return@withContext ChatMessage(
-                        text = finalText,
-                        isUser = false,
-                        suggestedVerseReference = suggestedRef,
-                        inferredTopic = extractedTopic,
-                        studyMode = effectiveMode
-                    )
-                }
-            }
+        if (outcome is GeminiStreamOutcome.Success) {
+            val rawFinal = outcome.text.trim()
+            val extractedTopic = extractAiTopicTag(rawFinal)
+            val strippedText = stripTopicTagForDisplay(rawFinal)
+            val finalText = TheologicalKnowledgeEngine.appendCitationAuditWarningIfNeeded(strippedText)
+            val suggestedRef = extractFirstBibleReference(finalText)
+            return@withContext ChatMessage(
+                text = finalText,
+                isUser = false,
+                suggestedVerseReference = suggestedRef,
+                inferredTopic = extractedTopic,
+                studyMode = effectiveMode
+            )
         }
+
+        val exhausted = outcome as GeminiStreamOutcome.Exhausted
+        val lastHttpCode = exhausted.lastHttpCode
 
         // Cloud models exhausted or offline fallback: use rigorous RAG dossier offline engine
         val diagnosticNotice = when {
