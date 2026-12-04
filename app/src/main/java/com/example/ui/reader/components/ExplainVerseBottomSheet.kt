@@ -250,13 +250,6 @@ fun ExplainVerseBottomSheet(
                     } else {
                         val contentScrollState = rememberScrollState()
 
-                        // Auto-scroll seamlessly as characters and words cascade in
-                        LaunchedEffect(content.length) {
-                            if (isLoading && content.isNotBlank()) {
-                                contentScrollState.animateScrollTo(contentScrollState.maxValue)
-                            }
-                        }
-
                         Card(
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(

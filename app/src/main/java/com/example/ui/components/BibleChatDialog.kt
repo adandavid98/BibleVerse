@@ -113,9 +113,10 @@ fun BibleChatDialog(
         )
     }
 
-    LaunchedEffect(chatMessages.size, chatMessages.lastOrNull()?.text?.length, isLoading, streamingMessageId) {
+    LaunchedEffect(chatMessages.size, isLoading) {
         if (chatMessages.isNotEmpty()) {
-            listState.scrollToItem(chatMessages.size - 1, scrollOffset = 100_000)
+            val targetIndex = if (isLoading) chatMessages.size else chatMessages.size - 1
+            listState.scrollToItem(targetIndex, scrollOffset = 0)
         }
     }
 

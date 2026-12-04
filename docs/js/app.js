@@ -3713,8 +3713,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const aiChatModal = document.getElementById("ai-chat-modal");
   const aiMessagesEl = document.getElementById("ai-chat-messages");
   const aiInput = document.getElementById("ai-chat-input");
-  function renderChatMessages() {
-    if (!aiMessagesEl) return;
+  function renderChatMessages(preserveScroll = false) {
+    if (!aiMessagesEl) return
+    const prevScrollTop = aiMessagesEl.scrollTop;;
     if (state.chatMessages.length === 0) {
       state.chatMessages.push({
         isUser: false,
@@ -3738,7 +3739,18 @@ document.addEventListener("DOMContentLoaded", () => {
       `;
     }).join("");
 
-    aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
+    if (preserveScroll) {
+      aiMessagesEl.scrollTop = prevScrollTop;
+    } else {
+      const lastIdx = state.chatMessages.length - 1;
+      const lastBubble = aiMessagesEl.querySelector(`.chat-msg-bubble[data-msg-idx="${lastIdx}"]`);
+      const lastMsg = state.chatMessages[lastIdx];
+      if (lastBubble && lastMsg && !lastMsg.isUser) {
+        lastBubble.scrollIntoView({ block: "start" });
+      } else {
+        aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
+      }
+    }
 
     const shareChatPdfBtn = document.getElementById("btn-share-ai-chat-pdf");
     if (shareChatPdfBtn) {
@@ -3988,7 +4000,6 @@ document.addEventListener("DOMContentLoaded", () => {
         const bodyEl = aiMessagesEl?.querySelector(`.chat-msg-bubble[data-msg-idx="${msgIdx}"] .chat-msg-body`);
         if (bodyEl) {
           bodyEl.innerHTML = formatChatMarkdownWithCitations(visiblePartial, false);
-          if (aiMessagesEl) aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
         }
       }, needsAiTopic, activeStudyMode, effectivePrefDepth);
       const inferredTopic = extractChatAiTopicTag(reply);
@@ -4000,7 +4011,7 @@ document.addEventListener("DOMContentLoaded", () => {
         studyMode: activeStudyMode
       };
       localStorage.setItem("bv_chat_history", JSON.stringify(state.chatMessages.slice(-24)));
-      renderChatMessages();
+      renderChatMessages(true);
     } finally {
       isChatSending = false;
     }
