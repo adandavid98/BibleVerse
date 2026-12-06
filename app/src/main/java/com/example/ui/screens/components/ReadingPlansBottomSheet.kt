@@ -723,6 +723,13 @@ fun ReadingPlansBottomSheet(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    val resolvedCustomCovers = remember(activeCustomPlans, activeCatalogPlansList) {
+                        resolveCustomPlanCoverDrawables(
+                            customPlans = activeCustomPlans,
+                            catalogUsedCovers = activeCatalogPlansList.map { it.coverDrawableRes }.toSet()
+                        )
+                    }
+
                     // Lista de Banners Horizontales a lo Largo (uno debajo del otro)
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -795,12 +802,6 @@ fun ReadingPlansBottomSheet(
 
                             // Banners de Planes Personalizados Activos (con portadas variadas por temática y anti-colisión)
                             if (activeCustomPlans.isNotEmpty()) {
-                                val resolvedCustomCovers = remember(activeCustomPlans, activeCatalogPlansList) {
-                                    resolveCustomPlanCoverDrawables(
-                                        customPlans = activeCustomPlans,
-                                        catalogUsedCovers = activeCatalogPlansList.map { it.coverDrawableRes }.toSet()
-                                    )
-                                }
                                 items(activeCustomPlans, key = { it.plan.id }) { planWithDays ->
                                     val coverRes = resolvedCustomCovers[planWithDays.plan.id] ?: R.drawable.plan_cover_custom
                                     ReadingPlanBannerCard(
@@ -1504,7 +1505,7 @@ private fun resolveCustomPlanCoverDrawables(
         val chosen = if (preferred != null && preferred !in used) {
             preferred
         } else {
-            val hash = kotlin.math.abs("$id:$title".hashCode())
+            val hash = "$id:$title".hashCode() and Int.MAX_VALUE
             val startIdx = hash % CUSTOM_PLAN_COVER_POOL.size
             var picked = CUSTOM_PLAN_COVER_POOL[startIdx]
             for (offset in CUSTOM_PLAN_COVER_POOL.indices) {
