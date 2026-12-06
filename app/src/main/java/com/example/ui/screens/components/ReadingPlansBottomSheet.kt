@@ -793,13 +793,20 @@ fun ReadingPlansBottomSheet(
                                 )
                             }
 
-                            // Banners de Planes Personalizados Activos
+                            // Banners de Planes Personalizados Activos (con portadas variadas por temática y anti-colisión)
                             if (activeCustomPlans.isNotEmpty()) {
+                                val resolvedCustomCovers = remember(activeCustomPlans, activeCatalogPlansList) {
+                                    resolveCustomPlanCoverDrawables(
+                                        customPlans = activeCustomPlans,
+                                        catalogUsedCovers = activeCatalogPlansList.map { it.coverDrawableRes }.toSet()
+                                    )
+                                }
                                 items(activeCustomPlans, key = { it.plan.id }) { planWithDays ->
+                                    val coverRes = resolvedCustomCovers[planWithDays.plan.id] ?: R.drawable.plan_cover_custom
                                     ReadingPlanBannerCard(
                                         title = planWithDays.plan.title,
                                         subtitle = "${planWithDays.totalDays} días • ${planWithDays.completedDaysCount} completados",
-                                        coverDrawableRes = R.drawable.plan_cover_custom,
+                                        coverDrawableRes = coverRes,
                                         badgeText = "PERSONAL",
                                         progressPercentage = planWithDays.progressPercentage,
                                         progressText = "${(planWithDays.progressPercentage * 100).toInt()}%",
@@ -1430,4 +1437,87 @@ private fun CompletedPlanCard(
             }
         }
     }
+}
+
+private val CUSTOM_PLAN_COVER_POOL = listOf(
+    R.drawable.plan_cover_jesus30,
+    R.drawable.plan_cover_tabernacle,
+    R.drawable.plan_cover_eternal_life,
+    R.drawable.plan_cover_romans,
+    R.drawable.plan_cover_covenants,
+    R.drawable.plan_cover_proverbs,
+    R.drawable.plan_cover_soul_rest,
+    R.drawable.plan_cover_stories,
+    R.drawable.plan_cover_chronological,
+    R.drawable.plan_cover_classic,
+    R.drawable.plan_cover_nehemiah,
+    R.drawable.plan_cover_pneumatology,
+    R.drawable.plan_cover_faith_works,
+    R.drawable.plan_cover_gods_will,
+    R.drawable.plan_cover_calling_purpose,
+    R.drawable.plan_cover_names_of_god,
+    R.drawable.plan_cover_stewardship,
+    R.drawable.plan_cover_enduring_love,
+    R.drawable.plan_cover_peace_anxiety,
+    R.drawable.plan_cover_eschatology,
+    R.drawable.plan_cover_custom
+)
+
+private fun pickPreferredCustomPlanCover(title: String): Int? {
+    val norm = java.text.Normalizer.normalize(title.lowercase(), java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+
+    val keywordRules: List<Pair<List<String>, Int>> = listOf(
+        listOf("evangelio", "jesus", "mateo", "marcos", "lucas", "juan") to R.drawable.plan_cover_jesus30,
+        listOf("hebreo", "tabernaculo", "levitico", "sacerdocio") to R.drawable.plan_cover_tabernacle,
+        listOf("romanos", "gracia", "galatas", "efesios", "filipenses") to R.drawable.plan_cover_romans,
+        listOf("proverbio", "sabiduria", "eclesiastes") to R.drawable.plan_cover_proverbs,
+        listOf("salmo", "descanso", "adoracion", "alabanza", "paz") to R.drawable.plan_cover_soul_rest,
+        listOf("escatolog", "apocalipsis", "daniel", "profec", "tiempos") to R.drawable.plan_cover_eschatology,
+        listOf("genesis", "exodo", "pacto", "pentateuco", "antiguo") to R.drawable.plan_cover_covenants,
+        listOf("nehemias", "esdras", "liderazgo", "reyes", "cronicas") to R.drawable.plan_cover_nehemiah,
+        listOf("hechos", "espiritu", "pentecostes") to R.drawable.plan_cover_pneumatology,
+        listOf("nuevo testamento", "n.t.", "epistola", "cartas", "pedro", "timoteo") to R.drawable.plan_cover_eternal_life,
+        listOf("fe", "santiago", "obras") to R.drawable.plan_cover_faith_works,
+        listOf("amor", "corintios", "rut", "cantares") to R.drawable.plan_cover_enduring_love,
+        listOf("oracion", "ayuno", "ansiedad", "temor") to R.drawable.plan_cover_peace_anxiety,
+        listOf("biblia", "completa", "canon") to R.drawable.plan_cover_classic
+    )
+
+    for ((keywords, coverRes) in keywordRules) {
+        if (keywords.any { kw -> norm.contains(kw) }) return coverRes
+    }
+    return null
+}
+
+private fun resolveCustomPlanCoverDrawables(
+    customPlans: List<CustomPlanWithDays>,
+    catalogUsedCovers: Set<Int>
+): Map<String, Int> {
+    val used = catalogUsedCovers.toMutableSet()
+    val result = LinkedHashMap<String, Int>(customPlans.size)
+
+    for (planWithDays in customPlans) {
+        val id = planWithDays.plan.id
+        val title = planWithDays.plan.title
+        val preferred = pickPreferredCustomPlanCover(title)
+        val chosen = if (preferred != null && preferred !in used) {
+            preferred
+        } else {
+            val hash = kotlin.math.abs("$id:$title".hashCode())
+            val startIdx = hash % CUSTOM_PLAN_COVER_POOL.size
+            var picked = CUSTOM_PLAN_COVER_POOL[startIdx]
+            for (offset in CUSTOM_PLAN_COVER_POOL.indices) {
+                val cand = CUSTOM_PLAN_COVER_POOL[(startIdx + offset) % CUSTOM_PLAN_COVER_POOL.size]
+                if (cand !in used) {
+                    picked = cand
+                    break
+                }
+            }
+            picked
+        }
+        used.add(chosen)
+        result[id] = chosen
+    }
+    return result
 }

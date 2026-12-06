@@ -2495,11 +2495,96 @@ document.addEventListener("DOMContentLoaded", () => {
     return loadedPlansDataCache[planId];
   }
 
+  const CUSTOM_PLAN_COVER_POOL = [
+    "assets/drawable/plan_cover_jesus30.webp",
+    "assets/drawable/plan_cover_tabernacle.webp",
+    "assets/drawable/plan_cover_eternal_life.webp",
+    "assets/drawable/plan_cover_romans.webp",
+    "assets/drawable/plan_cover_covenants.webp",
+    "assets/drawable/plan_cover_proverbs.webp",
+    "assets/drawable/plan_cover_soul_rest.webp",
+    "assets/drawable/plan_cover_stories.webp",
+    "assets/drawable/plan_cover_chronological.webp",
+    "assets/drawable/plan_cover_classic.webp",
+    "assets/drawable/plan_cover_nehemiah.webp",
+    "assets/drawable/plan_cover_pneumatology.webp",
+    "assets/drawable/plan_cover_faith_works.webp",
+    "assets/drawable/plan_cover_gods_will.webp",
+    "assets/drawable/plan_cover_calling_purpose.webp",
+    "assets/drawable/plan_cover_names_of_god.webp",
+    "assets/drawable/plan_cover_stewardship.webp",
+    "assets/drawable/plan_cover_enduring_love.webp",
+    "assets/drawable/plan_cover_peace_anxiety.webp",
+    "assets/drawable/plan_cover_eschatology.webp",
+    "assets/drawable/plan_cover_custom.webp"
+  ];
+
+  function pickPreferredCustomCover(title, subtitle = "") {
+    const text = `${title || ""} ${subtitle || ""}`
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+
+    const rules = [
+      [["evangelio", "jesus", "mateo", "marcos", "lucas", "juan"], "assets/drawable/plan_cover_jesus30.webp"],
+      [["hebreo", "tabernaculo", "levitico", "sacerdocio"], "assets/drawable/plan_cover_tabernacle.webp"],
+      [["romanos", "gracia", "galatas", "efesios", "filipenses"], "assets/drawable/plan_cover_romans.webp"],
+      [["proverbio", "sabiduria", "eclesiastes"], "assets/drawable/plan_cover_proverbs.webp"],
+      [["salmo", "descanso", "adoracion", "alabanza", "paz"], "assets/drawable/plan_cover_soul_rest.webp"],
+      [["escatolog", "apocalipsis", "daniel", "profec", "tiempos"], "assets/drawable/plan_cover_eschatology.webp"],
+      [["genesis", "exodo", "pacto", "pentateuco", "antiguo"], "assets/drawable/plan_cover_covenants.webp"],
+      [["nehemias", "esdras", "liderazgo", "reyes", "cronicas"], "assets/drawable/plan_cover_nehemiah.webp"],
+      [["hechos", "espiritu", "pentecostes"], "assets/drawable/plan_cover_pneumatology.webp"],
+      [["nuevo testamento", "n.t.", "epistola", "cartas", "pedro", "timoteo"], "assets/drawable/plan_cover_eternal_life.webp"],
+      [["fe", "santiago", "obras"], "assets/drawable/plan_cover_faith_works.webp"],
+      [["amor", "corintios", "rut", "cantares"], "assets/drawable/plan_cover_enduring_love.webp"],
+      [["oracion", "ayuno", "ansiedad", "temor"], "assets/drawable/plan_cover_peace_anxiety.webp"],
+      [["biblia", "completa", "canon"], "assets/drawable/plan_cover_classic.webp"]
+    ];
+    for (const [keywords, cover] of rules) {
+      if (keywords.some(kw => text.includes(kw))) return cover;
+    }
+    return null;
+  }
+
+  function hashStringForCover(str) {
+    let h = 0;
+    for (let i = 0; i < (str || "").length; i++) {
+      h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+    }
+    return Math.abs(h);
+  }
+
   function getAllPlansMetadata() {
     const base = Array.isArray(window.READING_PLANS_CATALOG) ? window.READING_PLANS_CATALOG : [];
+    const usedCovers = new Set(
+      base.filter(p => state.userPlans[p.id]).map(p => p.coverImage)
+    );
     const customMetas = Object.keys(state.userPlans)
       .filter(k => state.userPlans[k].customMeta)
-      .map(k => state.userPlans[k].customMeta);
+      .map(k => {
+        const meta = state.userPlans[k].customMeta;
+        let cover = meta.coverImage;
+        if (!cover || cover === "assets/drawable/plan_cover_custom.webp" || usedCovers.has(cover)) {
+          const preferred = pickPreferredCustomCover(meta.title, meta.subtitle);
+          if (preferred && !usedCovers.has(preferred)) {
+            cover = preferred;
+          } else {
+            const startIdx = hashStringForCover(`${meta.id}:${meta.title}`) % CUSTOM_PLAN_COVER_POOL.length;
+            let chosen = CUSTOM_PLAN_COVER_POOL[startIdx];
+            for (let offset = 0; offset < CUSTOM_PLAN_COVER_POOL.length; offset++) {
+              const cand = CUSTOM_PLAN_COVER_POOL[(startIdx + offset) % CUSTOM_PLAN_COVER_POOL.length];
+              if (!usedCovers.has(cand)) {
+                chosen = cand;
+                break;
+              }
+            }
+            cover = chosen;
+          }
+        }
+        usedCovers.add(cover);
+        return { ...meta, coverImage: cover };
+      });
     return [...customMetas, ...base];
   }
 
