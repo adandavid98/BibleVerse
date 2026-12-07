@@ -30,9 +30,9 @@ export default async function handler(req, res) {
   }
 
   const models = [
-    'gemini-3-flash-preview',
     'gemini-3.5-flash-lite',
     'gemini-flash-lite-latest',
+    'gemini-3-flash-preview',
     'gemini-3.1-flash-lite-preview',
     'gemini-3.1-flash-lite'
   ];

@@ -545,26 +545,41 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
             val fullTargetText = StringBuilder()
             val displayedText = StringBuilder()
+            var targetVersion = 0
+            var displayedVersion = 0
             var isStreamFinished = false
 
             // Corrutina de efecto máquina de escribir progresiva a ~60fps idéntica al Chatbot
             val typewriterJob = launch {
-                while (!isStreamFinished || displayedText.length < fullTargetText.length) {
-                    val targetLen = synchronized(fullTargetText) { fullTargetText.length }
-                    if (displayedText.length < targetLen) {
-                        val remaining = targetLen - displayedText.length
-                        val step = when {
-                            remaining > 250 -> 10
-                            remaining > 120 -> 6
-                            remaining > 60 -> 4
-                            remaining > 20 -> 2
-                            else -> 1
+                while (!isStreamFinished || synchronized(fullTargetText) {
+                        displayedVersion != targetVersion || displayedText.length < fullTargetText.length
+                    }
+                ) {
+                    val chunkToAppend = synchronized(fullTargetText) {
+                        if (displayedVersion != targetVersion) {
+                            displayedVersion = targetVersion
+                            displayedText.setLength(0)
                         }
-                        val nextLen = (displayedText.length + step).coerceAtMost(targetLen)
-                        val chunkToAppend = synchronized(fullTargetText) {
-                            fullTargetText.substring(displayedText.length, nextLen)
+                        val targetLen = fullTargetText.length
+                        if (displayedText.length < targetLen) {
+                            val remaining = targetLen - displayedText.length
+                            val step = when {
+                                remaining > 250 -> 10
+                                remaining > 120 -> 6
+                                remaining > 60 -> 4
+                                remaining > 20 -> 2
+                                else -> 1
+                            }
+                            val nextLen = (displayedText.length + step).coerceAtMost(targetLen)
+                            val chunk = fullTargetText.substring(displayedText.length, nextLen)
+                            displayedText.append(chunk)
+                            chunk
+                        } else {
+                            null
                         }
-                        displayedText.append(chunkToAppend)
+                    }
+
+                    if (chunkToAppend != null) {
                         val currentText = displayedText.toString()
 
                         _selectedVerseForDetail.value = current.copy(context = currentText)
@@ -612,6 +627,12 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                     verseText = current.text.removeSurrounding("«", "»"),
                     bibleVersion = current.bibleVersion,
                     surroundingContext = surroundingContext,
+                    onReset = {
+                        synchronized(fullTargetText) {
+                            targetVersion++
+                            fullTargetText.setLength(0)
+                        }
+                    },
                     onChunk = { chunk ->
                         val cleanChunk = chunk.replace("*", "").replace("#", "")
                         synchronized(fullTargetText) {
@@ -1057,9 +1078,8 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                         displayedVersion != targetVersion || displayedText.length < fullTargetText.length
                     }
                 ) {
-                    val (versionChanged, chunkToAppend) = synchronized(fullTargetText) {
-                        val reset = displayedVersion != targetVersion
-                        if (reset) {
+                    val chunkToAppend = synchronized(fullTargetText) {
+                        if (displayedVersion != targetVersion) {
                             displayedVersion = targetVersion
                             displayedText.setLength(0)
                         }
@@ -1077,9 +1097,9 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                             val nextLen = (displayedText.length + step).coerceAtMost(targetLen)
                             val chunk = fullTargetText.substring(displayedText.length, nextLen)
                             displayedText.append(chunk)
-                            reset to chunk
+                            chunk
                         } else {
-                            reset to null
+                            null
                         }
                     }
 
@@ -1105,11 +1125,6 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         kotlinx.coroutines.delay(16) // ~60 fps natural progressive cascade
                     } else {
-                        if (versionChanged && assistantAdded) {
-                            assistantAdded = false
-                            _chatMessages.value = _chatMessages.value.filterNot { it.id == assistantMessageId }
-                            _isChatLoading.value = true
-                        }
                         kotlinx.coroutines.delay(20)
                     }
                 }

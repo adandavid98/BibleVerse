@@ -11,6 +11,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -154,5 +155,129 @@ class GeminiStreamHelperTest {
         assertEquals("Explicación completa vía generateContent.", success.text)
         assertEquals("Explicación completa vía generateContent.", emitted.toString())
         assertTrue(resetCount >= 1)
+    }
+
+    @Test
+    fun streamWithFallback_buffersConsecutiveFallbacksAndResetsOnlyOnce() = runBlocking {
+        val emitted = StringBuilder()
+        var resetCount = 0
+
+        val interceptor = Interceptor { chain ->
+            val req = chain.request()
+            val url = req.url.toString()
+            when {
+                url.contains("model-1:streamGenerateContent") -> {
+                    sseResponse(
+                        req,
+                        """data: {"candidates":[{"content":{"parts":[{"text":"Parcial modelo 1 "}],"role":"model"},"index":0}]}""" + "\n\n"
+                    )
+                }
+                url.contains("model-2:streamGenerateContent") -> {
+                    sseResponse(
+                        req,
+                        """data: {"candidates":[{"content":{"parts":[{"text":"Parcial modelo 2 "}],"role":"model"},"index":0}]}""" + "\n\n"
+                    )
+                }
+                url.contains("model-3:streamGenerateContent") -> {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(503)
+                        .message("Unavailable")
+                        .body("{}".toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+                url.contains("model-4:streamGenerateContent") -> {
+                    val completeSse = """
+                        data: {"candidates":[{"content":{"parts":[{"text":"Respuesta final "}],"role":"model"},"index":0}]}
+
+                        data: {"candidates":[{"content":{"parts":[{"text":"completa."}],"role":"model"},"finishReason":"STOP","index":0}]}
+
+                    """.trimIndent() + "\n"
+                    sseResponse(req, completeSse)
+                }
+                else -> sseResponse(req, "")
+            }
+        }
+
+        val client = OkHttpClient.Builder().addInterceptor(interceptor).build()
+        val basePayload = """{"contents":[],"generationConfig":{"temperature":0.2,"maxOutputTokens":8192}}"""
+
+        val outcome = GeminiStreamHelper.streamWithFallback(
+            client = client,
+            apiKey = "test-key",
+            baseRequestJson = basePayload,
+            tag = "Test",
+            models = listOf("model-1", "model-2", "model-3", "model-4"),
+            onReset = {
+                resetCount++
+                emitted.setLength(0)
+            },
+            onChunk = { chunk -> emitted.append(chunk) }
+        )
+
+        assertTrue(outcome is GeminiStreamOutcome.Success)
+        val success = outcome as GeminiStreamOutcome.Success
+        assertEquals("model-4", success.modelName)
+        assertEquals("Respuesta final completa.", success.text)
+        assertEquals("Respuesta final completa.", emitted.toString())
+        assertEquals(1, resetCount)
+    }
+
+    @Test
+    fun streamWithFallback_preservesSubstantialPartialWhenAllSubsequentModelsFail() = runBlocking {
+        val emitted = StringBuilder()
+        var resetCount = 0
+        val substantialPartial = "A".repeat(260)
+
+        val interceptor = Interceptor { chain ->
+            val req = chain.request()
+            val url = req.url.toString()
+            if (url.contains("model-partial:streamGenerateContent")) {
+                sseResponse(
+                    req,
+                    """data: {"candidates":[{"content":{"parts":[{"text":"$substantialPartial"}],"role":"model"},"index":0}]}""" + "\n\n"
+                )
+            } else {
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(503)
+                    .message("Unavailable")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+        }
+
+        val client = OkHttpClient.Builder().addInterceptor(interceptor).build()
+        val basePayload = """{"contents":[],"generationConfig":{"temperature":0.2,"maxOutputTokens":8192}}"""
+
+        val outcome = GeminiStreamHelper.streamWithFallback(
+            client = client,
+            apiKey = "test-key",
+            baseRequestJson = basePayload,
+            tag = "Test",
+            models = listOf("model-partial", "model-unavailable"),
+            onReset = {
+                resetCount++
+                emitted.setLength(0)
+            },
+            onChunk = { chunk -> emitted.append(chunk) }
+        )
+
+        assertTrue(outcome is GeminiStreamOutcome.Success)
+        val success = outcome as GeminiStreamOutcome.Success
+        assertEquals("model-partial", success.modelName)
+        assertEquals(substantialPartial, success.text)
+        assertEquals(substantialPartial, emitted.toString())
+        assertEquals(0, resetCount)
+    }
+
+    @Test
+    fun parseSseDataLine_handlesExplicitJsonNullFinishReason() {
+        val line = """{"candidates":[{"content":{"parts":[{"text":"Hola"}],"role":"model"},"finishReason":null,"index":0}]}"""
+        val parsed = GeminiStreamHelper.parseSseDataLine(line)
+        assertEquals("Hola", parsed?.textDelta)
+        assertNull(parsed?.finishReason)
     }
 }

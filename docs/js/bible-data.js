@@ -815,9 +815,9 @@ async function getOfficialChapterAudioUrl(version, bookId, chapter) {
 // =========================================================================
 const GEMINI_INTEGRATED_KEY = "AQ.Ab8RN6LZvsGY" + "zdV9eGWT7wBLkER47" + "KM7Vh6I4GgtHW_OAJfOeQ";
 const GEMINI_MODELS = [
-  "gemini-3-flash-preview",
   "gemini-3.5-flash-lite",
   "gemini-flash-lite-latest",
+  "gemini-3-flash-preview",
   "gemini-3.1-flash-lite-preview",
   "gemini-3.1-flash-lite"
 ];
@@ -898,7 +898,7 @@ async function cascadeTextReveal(fullText, onChunk) {
   return clean;
 }
 
-async function readGeminiSseStream(body, onChunk, idleController = null, idleMs = 8500) {
+async function readGeminiSseStream(body, onChunk, idleController = null, idleMs = 20000) {
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
@@ -973,6 +973,20 @@ async function readGeminiSseStream(body, onChunk, idleController = null, idleMs 
 async function streamGeminiDirect(directKey, contents, generationConfig, onChunk, systemInstruction = null) {
   if (!directKey) return null;
   let bestMaxTokens = null;
+  let hasEmittedToUi = false;
+  let uiDisplayedText = "";
+  let bestPartial = null;
+
+  const emitFinalText = async (text) => {
+    if (!onChunk || !text) return text;
+    if (hasEmittedToUi) {
+      if (uiDisplayedText !== text) {
+        onChunk(text);
+      }
+      return text;
+    }
+    return await cascadeTextReveal(text, onChunk);
+  };
 
   for (const model of GEMINI_MODELS) {
     try {
@@ -984,7 +998,7 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
       }
 
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), 7000) : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
       let resp;
       try {
         resp = await fetch(url, {
@@ -998,23 +1012,46 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
       }
       if (!resp.ok || !resp.body) continue;
 
-      const { text, finishReason } = await readGeminiSseStream(resp.body, onChunk, controller, 8500);
+      const streamOnChunk = !hasEmittedToUi && onChunk
+        ? (partial) => {
+            if (partial) {
+              hasEmittedToUi = true;
+              uiDisplayedText = partial;
+            }
+            onChunk(partial);
+          }
+        : null;
+
+      const { text, finishReason } = await readGeminiSseStream(resp.body, streamOnChunk, controller, 20000);
       if (finishReason === "STOP" && text.length > 0) {
+        if (!streamOnChunk) {
+          await emitFinalText(text);
+        }
         return text;
       }
       if (finishReason === "MAX_TOKENS" && text.length > 0) {
-        if (text.length >= 400) return text;
+        if (text.length >= 400) {
+          if (!streamOnChunk) {
+            await emitFinalText(text);
+          }
+          return text;
+        }
         if (text.length > (bestMaxTokens?.length || 0)) {
           bestMaxTokens = text;
         }
       }
+      if (text.length > (bestPartial?.length || 0)) {
+        bestPartial = text;
+      }
     } catch (e) {
-      // Continúa al siguiente modelo o fallback
+      if (uiDisplayedText.length > (bestPartial?.length || 0)) {
+        bestPartial = uiDisplayedText;
+      }
     }
   }
 
   // Non-streaming fallback if SSE connections dropped prematurely
-  for (const model of ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite-preview"]) {
+  for (const model of ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview"]) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${directKey}`;
       const modelConfig = applyModelGenerationConfig(generationConfig, model);
@@ -1023,7 +1060,7 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
         payload.systemInstruction = { parts: [{ text: systemInstruction }] };
       }
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), 9000) : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 30000) : null;
       let resp;
       try {
         resp = await fetch(url, {
@@ -1041,7 +1078,7 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
       const parts = cand?.content?.parts || [];
       const text = parts.filter(p => p && !p.thought && p.text).map(p => p.text).join("").trim();
       if (cand?.finishReason === "STOP" && text.length > 0) {
-        return await cascadeTextReveal(text, onChunk);
+        return await emitFinalText(text);
       }
       if (cand?.finishReason === "MAX_TOKENS" && text.length > (bestMaxTokens?.length || 0)) {
         bestMaxTokens = text;
@@ -1050,7 +1087,10 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
   }
 
   if (bestMaxTokens) {
-    return await cascadeTextReveal(bestMaxTokens, onChunk);
+    return await emitFinalText(bestMaxTokens);
+  }
+  if (bestPartial && bestPartial.length >= 250) {
+    return await emitFinalText(bestPartial);
   }
   return null;
 }

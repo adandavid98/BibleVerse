@@ -653,9 +653,8 @@ class BibleReaderViewModel(
                         displayedVersion != targetVersion || displayedText.length < fullTargetText.length
                     }
                 ) {
-                    val (versionChanged, chunkToAppend) = synchronized(fullTargetText) {
-                        val reset = displayedVersion != targetVersion
-                        if (reset) {
+                    val chunkToAppend = synchronized(fullTargetText) {
+                        if (displayedVersion != targetVersion) {
                             displayedVersion = targetVersion
                             displayedText.setLength(0)
                         }
@@ -672,9 +671,9 @@ class BibleReaderViewModel(
                             val nextLen = (displayedText.length + step).coerceAtMost(targetLen)
                             val chunk = fullTargetText.substring(displayedText.length, nextLen)
                             displayedText.append(chunk)
-                            reset to chunk
+                            chunk
                         } else {
-                            reset to null
+                            null
                         }
                     }
 
@@ -689,14 +688,6 @@ class BibleReaderViewModel(
                         }
                         kotlinx.coroutines.delay(16)
                     } else {
-                        if (versionChanged) {
-                            _uiState.update {
-                                it.copy(
-                                    isExplaining = true,
-                                    explainContent = ""
-                                )
-                            }
-                        }
                         kotlinx.coroutines.delay(20)
                     }
                 }

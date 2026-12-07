@@ -9,6 +9,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.util.concurrent.TimeUnit
 
 internal sealed class GeminiStreamOutcome {
     data class Success(val text: String, val modelName: String) : GeminiStreamOutcome()
@@ -18,17 +19,17 @@ internal sealed class GeminiStreamOutcome {
 internal object GeminiStreamHelper {
 
     val FREE_TIER_MODELS = listOf(
-        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
         "gemini-flash-lite-latest",
+        "gemini-3-flash-preview",
         "gemini-3.1-flash-lite-preview",
         "gemini-3.1-flash-lite"
     )
 
     val NON_STREAM_FALLBACK_MODELS = listOf(
-        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
         "gemini-flash-lite-latest",
+        "gemini-3-flash-preview",
         "gemini-3.1-flash-lite-preview"
     )
 
@@ -76,7 +77,11 @@ internal object GeminiStreamHelper {
         val candidates = jsonObj.optJSONArray("candidates") ?: return null
         if (candidates.length() == 0) return null
         val firstCandidate = candidates.getJSONObject(0)
-        val finishReason = firstCandidate.optString("finishReason", "").takeIf { it.isNotBlank() }
+        val finishReason = if (firstCandidate.isNull("finishReason")) {
+            null
+        } else {
+            firstCandidate.optString("finishReason", "").takeIf { it.isNotBlank() && it != "null" }
+        }
         val content = firstCandidate.optJSONObject("content")
         val parts = content?.optJSONArray("parts")
         val deltaBuilder = StringBuilder()
@@ -100,7 +105,11 @@ internal object GeminiStreamHelper {
         val candidates = jsonObj.optJSONArray("candidates") ?: return null
         if (candidates.length() == 0) return null
         val firstCandidate = candidates.getJSONObject(0)
-        val finishReason = firstCandidate.optString("finishReason", "").takeIf { it.isNotBlank() }
+        val finishReason = if (firstCandidate.isNull("finishReason")) {
+            null
+        } else {
+            firstCandidate.optString("finishReason", "").takeIf { it.isNotBlank() && it != "null" }
+        }
         val parts = firstCandidate.optJSONObject("content")?.optJSONArray("parts") ?: return null
         val textBuilder = StringBuilder()
         for (i in 0 until parts.length()) {
@@ -128,10 +137,14 @@ internal object GeminiStreamHelper {
         var lastHttpCode = 0
         var lastErrorMessage = ""
         var bestMaxTokensResult: GeminiStreamOutcome.Success? = null
+        var hasEmittedToUi = false
+        var uiDisplayedText = ""
+        var bestPartialResult: GeminiStreamOutcome.Success? = null
 
         for (modelName in models) {
             val modelAccumulated = StringBuilder()
             var emittedAnyChunk = false
+            val streamLiveToUi = !hasEmittedToUi
             var finishReason: String? = null
             try {
                 val payload = buildModelPayload(baseRequestJson, modelName)
@@ -164,9 +177,12 @@ internal object GeminiStreamHelper {
                                         if (parsed.textDelta.isNotEmpty()) {
                                             val transformed = chunkTransform(parsed.textDelta)
                                             if (transformed.isNotEmpty()) {
-                                                emittedAnyChunk = true
                                                 modelAccumulated.append(transformed)
-                                                onChunk(transformed)
+                                                if (streamLiveToUi) {
+                                                    emittedAnyChunk = true
+                                                    hasEmittedToUi = true
+                                                    onChunk(transformed)
+                                                }
                                             }
                                         }
                                     } catch (e: Exception) {
@@ -177,13 +193,29 @@ internal object GeminiStreamHelper {
                         }
 
                         val accumulatedText = modelAccumulated.toString()
+                        if (emittedAnyChunk) {
+                            uiDisplayedText = accumulatedText
+                        }
+
                         if (finishReason == "STOP" && accumulatedText.isNotBlank()) {
+                            if (!emittedAnyChunk) {
+                                if (hasEmittedToUi) {
+                                    onReset?.invoke()
+                                }
+                                onChunk(accumulatedText)
+                            }
                             Log.i(tag, "Response streamed completely with model: $modelName")
                             return GeminiStreamOutcome.Success(accumulatedText, modelName)
                         }
 
                         if (finishReason == "MAX_TOKENS" && accumulatedText.isNotBlank()) {
                             if (accumulatedText.length >= 400) {
+                                if (!emittedAnyChunk) {
+                                    if (hasEmittedToUi) {
+                                        onReset?.invoke()
+                                    }
+                                    onChunk(accumulatedText)
+                                }
                                 Log.i(tag, "Returning substantial MAX_TOKENS response (${accumulatedText.length} chars) from $modelName")
                                 return GeminiStreamOutcome.Success(accumulatedText, modelName)
                             }
@@ -198,8 +230,8 @@ internal object GeminiStreamHelper {
                             )
                         }
 
-                        if (emittedAnyChunk) {
-                            onReset?.invoke()
+                        if (accumulatedText.isNotBlank() && accumulatedText.length > (bestPartialResult?.text?.length ?: 0)) {
+                            bestPartialResult = GeminiStreamOutcome.Success(accumulatedText, modelName)
                         }
                     } else {
                         lastHttpCode = response.code
@@ -211,13 +243,22 @@ internal object GeminiStreamHelper {
                 throw e
             } catch (e: Exception) {
                 Log.w(tag, "Exception streaming with model $modelName: ${e.message}")
-                if (emittedAnyChunk) {
-                    onReset?.invoke()
+                val partial = modelAccumulated.toString()
+                if (partial.isNotEmpty()) {
+                    if (emittedAnyChunk) {
+                        uiDisplayedText = partial
+                    }
+                    if (partial.length > (bestPartialResult?.text?.length ?: 0)) {
+                        bestPartialResult = GeminiStreamOutcome.Success(partial, modelName)
+                    }
                 }
             }
         }
 
         // Non-streaming fallback in case SSE connections were dropped or unstable on the network
+        val nonStreamClient = client.newBuilder()
+            .readTimeout(35, TimeUnit.SECONDS)
+            .build()
         for (modelName in NON_STREAM_FALLBACK_MODELS) {
             try {
                 val payload = buildModelPayload(baseRequestJson, modelName)
@@ -230,14 +271,16 @@ internal object GeminiStreamHelper {
                     .post(requestBody)
                     .build()
 
-                client.newCall(httpRequest).execute().use { response ->
+                nonStreamClient.newCall(httpRequest).execute().use { response ->
                     val bodyStr = response.body?.string().orEmpty()
                     if (response.isSuccessful && bodyStr.isNotBlank()) {
                         val parsed = extractNonStreamResponse(bodyStr)
                         val transformed = parsed?.textDelta?.let(chunkTransform).orEmpty()
                         if (parsed?.finishReason == "STOP" && transformed.isNotBlank()) {
                             Log.i(tag, "Response completed via non-streaming fallback with model: $modelName")
-                            onReset?.invoke()
+                            if (hasEmittedToUi) {
+                                onReset?.invoke()
+                            }
                             onChunk(transformed)
                             return GeminiStreamOutcome.Success(transformed, modelName)
                         }
@@ -259,9 +302,24 @@ internal object GeminiStreamHelper {
 
         if (bestMaxTokensResult != null) {
             val best = bestMaxTokensResult!!
-            onReset?.invoke()
-            onChunk(best.text)
+            if (hasEmittedToUi && uiDisplayedText != best.text) {
+                onReset?.invoke()
+                onChunk(best.text)
+            } else if (!hasEmittedToUi) {
+                onChunk(best.text)
+            }
             return best
+        }
+
+        if (bestPartialResult != null && bestPartialResult!!.text.length >= 250) {
+            val bestPartial = bestPartialResult!!
+            if (hasEmittedToUi && uiDisplayedText != bestPartial.text) {
+                onReset?.invoke()
+                onChunk(bestPartial.text)
+            } else if (!hasEmittedToUi) {
+                onChunk(bestPartial.text)
+            }
+            return bestPartial
         }
 
         return GeminiStreamOutcome.Exhausted(lastHttpCode, lastErrorMessage)
