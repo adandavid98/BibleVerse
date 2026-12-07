@@ -815,12 +815,11 @@ async function getOfficialChapterAudioUrl(version, bookId, chapter) {
 // =========================================================================
 const GEMINI_INTEGRATED_KEY = "AQ.Ab8RN6LZvsGY" + "zdV9eGWT7wBLkER47" + "KM7Vh6I4GgtHW_OAJfOeQ";
 const GEMINI_MODELS = [
-  "gemini-3.5-flash",
   "gemini-3-flash-preview",
   "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
   "gemini-3.1-flash-lite-preview",
-  "gemini-3.1-flash-lite",
-  "gemini-flash-lite-latest"
+  "gemini-3.1-flash-lite"
 ];
 
 function supportsZeroThinkingBudget(modelName) {
@@ -899,7 +898,7 @@ async function cascadeTextReveal(fullText, onChunk) {
   return clean;
 }
 
-async function readGeminiSseStream(body, onChunk) {
+async function readGeminiSseStream(body, onChunk, idleController = null, idleMs = 8500) {
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
@@ -907,6 +906,14 @@ async function readGeminiSseStream(body, onChunk) {
   let displayedLen = 0;
   let streamDone = false;
   let finishReason = null;
+  let idleTimer = null;
+
+  const resetIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    if (idleController) {
+      idleTimer = setTimeout(() => idleController.abort(), idleMs);
+    }
+  };
 
   const pacerPromise = onChunk ? (async () => {
     while (!streamDone || displayedLen < accumulated.length) {
@@ -942,9 +949,11 @@ async function readGeminiSseStream(body, onChunk) {
   };
 
   try {
+    resetIdle();
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      resetIdle();
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() || "";
@@ -953,6 +962,7 @@ async function readGeminiSseStream(body, onChunk) {
     buffer += decoder.decode();
     if (buffer.trim()) processLine(buffer);
   } finally {
+    if (idleTimer) clearTimeout(idleTimer);
     streamDone = true;
     await pacerPromise;
   }
@@ -974,7 +984,7 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
       }
 
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), 14000) : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 7000) : null;
       let resp;
       try {
         resp = await fetch(url, {
@@ -988,7 +998,7 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
       }
       if (!resp.ok || !resp.body) continue;
 
-      const { text, finishReason } = await readGeminiSseStream(resp.body, onChunk);
+      const { text, finishReason } = await readGeminiSseStream(resp.body, onChunk, controller, 8500);
       if (finishReason === "STOP" && text.length > 0) {
         return text;
       }
@@ -1004,7 +1014,7 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
   }
 
   // Non-streaming fallback if SSE connections dropped prematurely
-  for (const model of ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview"]) {
+  for (const model of ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite-preview"]) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${directKey}`;
       const modelConfig = applyModelGenerationConfig(generationConfig, model);
@@ -1013,7 +1023,7 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
         payload.systemInstruction = { parts: [{ text: systemInstruction }] };
       }
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), 14000) : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 9000) : null;
       let resp;
       try {
         resp = await fetch(url, {
