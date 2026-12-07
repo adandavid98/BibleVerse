@@ -815,14 +815,11 @@ async function getOfficialChapterAudioUrl(version, bookId, chapter) {
 // =========================================================================
 const GEMINI_INTEGRATED_KEY = "AQ.Ab8RN6LZvsGY" + "zdV9eGWT7wBLkER47" + "KM7Vh6I4GgtHW_OAJfOeQ";
 const GEMINI_MODELS = [
-  "gemini-3.1-flash-lite-preview",
-  "gemini-3-flash-preview",
-  "gemini-4-hydrogen",
-  "gemini-3.1-flash-lite",
   "gemini-3.5-flash",
-  "gemini-3.8-flash",
-  "gemini-flash-latest",
+  "gemini-3-flash-preview",
   "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite-preview",
+  "gemini-3.1-flash-lite",
   "gemini-flash-lite-latest"
 ];
 
@@ -977,7 +974,7 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
       }
 
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), 20000) : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 14000) : null;
       let resp;
       try {
         resp = await fetch(url, {
@@ -995,8 +992,11 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
       if (finishReason === "STOP" && text.length > 0) {
         return text;
       }
-      if (finishReason === "MAX_TOKENS" && text.length > (bestMaxTokens?.length || 0)) {
-        bestMaxTokens = text;
+      if (finishReason === "MAX_TOKENS" && text.length > 0) {
+        if (text.length >= 400) return text;
+        if (text.length > (bestMaxTokens?.length || 0)) {
+          bestMaxTokens = text;
+        }
       }
     } catch (e) {
       // Continúa al siguiente modelo o fallback
@@ -1004,7 +1004,7 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
   }
 
   // Non-streaming fallback if SSE connections dropped prematurely
-  for (const model of ["gemini-3.1-flash-lite-preview", "gemini-3-flash-preview", "gemini-4-hydrogen", "gemini-3.5-flash"]) {
+  for (const model of ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview"]) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${directKey}`;
       const modelConfig = applyModelGenerationConfig(generationConfig, model);
@@ -1012,11 +1012,19 @@ async function streamGeminiDirect(directKey, contents, generationConfig, onChunk
       if (systemInstruction) {
         payload.systemInstruction = { parts: [{ text: systemInstruction }] };
       }
-      const resp = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 14000) : null;
+      let resp;
+      try {
+        resp = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: controller ? controller.signal : undefined
+        });
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+      }
       if (!resp.ok) continue;
       const data = await resp.json();
       const cand = data?.candidates?.[0];
@@ -1076,7 +1084,7 @@ async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, 
     const streamed = await streamGeminiDirect(
       directKey,
       [{ role: "user", parts: [{ text: userPrompt }] }],
-      { temperature: 0.2, maxOutputTokens: 1200 },
+      { temperature: 0.2, maxOutputTokens: 1800 },
       wrappedOnChunk,
       systemInstruction
     );
@@ -1093,7 +1101,7 @@ async function generateVerseExegesisWithAI(bookName, chapter, verse, verseText, 
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
         systemInstruction,
-        generationConfig: { temperature: 0.2, maxOutputTokens: 1200 }
+        generationConfig: { temperature: 0.2, maxOutputTokens: 1800 }
       })
     });
     if (vResp.ok) {

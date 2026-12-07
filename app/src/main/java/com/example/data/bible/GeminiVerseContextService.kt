@@ -40,9 +40,9 @@ object GeminiVerseContextService {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
             .build()
     }
 
@@ -110,7 +110,7 @@ object GeminiVerseContextService {
 
             val configObj = JSONObject().apply {
                 put("temperature", 0.2)
-                put("maxOutputTokens", 1500)
+                put("maxOutputTokens", 1800)
             }
             put("generationConfig", configObj)
         }
@@ -251,7 +251,7 @@ Instrucciones estrictas de formato, extensión y fidelidad textual:
 
             val configObj = JSONObject().apply {
                 put("temperature", 0.2)
-                put("maxOutputTokens", 1200)
+                put("maxOutputTokens", 1800)
             }
             put("generationConfig", configObj)
         }.toString()

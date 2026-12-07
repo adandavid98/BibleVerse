@@ -18,22 +18,19 @@ internal sealed class GeminiStreamOutcome {
 internal object GeminiStreamHelper {
 
     val FREE_TIER_MODELS = listOf(
-        "gemini-3.1-flash-lite-preview",
-        "gemini-3-flash-preview",
-        "gemini-4-hydrogen",
-        "gemini-3.1-flash-lite",
         "gemini-3.5-flash",
-        "gemini-3.8-flash",
-        "gemini-flash-latest",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite-preview",
+        "gemini-3.1-flash-lite",
         "gemini-flash-lite-latest"
     )
 
     val NON_STREAM_FALLBACK_MODELS = listOf(
-        "gemini-3.1-flash-lite-preview",
+        "gemini-3.5-flash",
         "gemini-3-flash-preview",
-        "gemini-4-hydrogen",
-        "gemini-3.5-flash"
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite-preview"
     )
 
     private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -187,6 +184,10 @@ internal object GeminiStreamHelper {
                         }
 
                         if (finishReason == "MAX_TOKENS" && accumulatedText.isNotBlank()) {
+                            if (accumulatedText.length >= 400) {
+                                Log.i(tag, "Returning substantial MAX_TOKENS response (${accumulatedText.length} chars) from $modelName")
+                                return GeminiStreamOutcome.Success(accumulatedText, modelName)
+                            }
                             Log.w(tag, "Model $modelName hit MAX_TOKENS (${accumulatedText.length} chars); checking next fallback...")
                             if (accumulatedText.length > (bestMaxTokensResult?.text?.length ?: 0)) {
                                 bestMaxTokensResult = GeminiStreamOutcome.Success(accumulatedText, modelName)
